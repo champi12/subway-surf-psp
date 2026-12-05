@@ -3,6 +3,7 @@
 #   ./build_dist.sh            version publica (sin devlog)
 #   DEVLOG=1 ./build_dist.sh   version de pruebas: devlog.txt, rastreo de tirones y capturador de cuelgues (crash.txt)
 #   NOANALOG=1 ./build_dist.sh sin el stick analogico (para consolas con el stick estropeado); se puede juntar con DEVLOG
+#   DEDUPE=0 ./build_dist.sh   sin juntar lo repetido entre mapas (data/ ocupa el doble o mas)
 set -e
 cd "$(dirname "$0")"
 DEVLOG=${DEVLOG:-0}
@@ -30,6 +31,12 @@ fi
 if [ -d data ]; then
     cp -rL data dist/PSP/GAME/SUBWAY/   # -L: si data es un enlace, se copia lo que hay dentro
     rm -rf dist/PSP/GAME/SUBWAY/data/{wav,meshes.txt,.version,ICON0.PNG,PIC1.PNG} dist/PSP/GAME/SUBWAY/data/w15/meshes.txt
+    # lo que es igual en varios mapas (personajes, tablas, interfaz...) una sola vez: data/pool_tex.bin,
+    # data/pool_mesh.bin y .ref (ver tools/dedupe.py). Solo en la copia: data/ no cambia. DEDUPE=0 lo deja como antes
+    if [ "${DEDUPE:-1}" != 0 ]; then
+        echo "Quitando lo repetido entre mapas..."
+        python3 tools/dedupe.py dist/PSP/GAME/SUBWAY/data
+    fi
 fi
 [ "$DEVLOG" != 0 ] && echo "Version de PRUEBAS (con devlog)" || echo "Version publica (sin devlog)"
 [ "$NOANALOG" != 0 ] && echo "Stick analogico DESACTIVADO (NOANALOG=1)"

@@ -429,10 +429,11 @@ static int ld_last = -1;                      /* la ultima que se ha pedido: las
 static int loader_thread(SceSize args, void *argp)
 {
     (void)args; (void)argp;
-    char path[256], open_path[256] = "";
-    SceUID fd = -1;
+    char path[256], open_path[2][256] = {"", ""};
+    /* dos archivos abiertos a la vez: tex.bin del mapa y data/pool_tex.bin (tools/dedupe.py) se alternan sin cerrar */
+    SceUID fds[2] = {-1, -1};
+    int gens[2] = {0, 0}, slot_last = 0;
     extern volatile int io_resume_gen;
-    int gen = io_resume_gen;
     for (;;) {
         if (sceKernelWaitSema(ld_sema, 1, NULL) < 0) break;
         int t = ld_tex;
@@ -442,12 +443,16 @@ static int loader_thread(SceSize args, void *argp)
         int ok = 0;
         for (int tries = 0; tries < 2 && !ok; tries++) {
             /* tras el modo reposo (o un fallo de lectura) se vuelve a abrir el archivo */
-            if (fd < 0 || strcmp(path, open_path) || gen != io_resume_gen || tries) {
-                if (fd >= 0) sceIoClose(fd);
-                fd = sceIoOpen(path, PSP_O_RDONLY, 0);
-                strcpy(open_path, path);
-                gen = io_resume_gen;
+            int sl = !strcmp(path, open_path[0]) ? 0 : !strcmp(path, open_path[1]) ? 1 : -1;
+            if (sl < 0) sl = !slot_last;   /* otro archivo: en el hueco del que se uso antes */
+            slot_last = sl;
+            if (fds[sl] < 0 || strcmp(path, open_path[sl]) || gens[sl] != io_resume_gen || tries) {
+                if (fds[sl] >= 0) sceIoClose(fds[sl]);
+                fds[sl] = sceIoOpen(path, PSP_O_RDONLY, 0);
+                strcpy(open_path[sl], path);
+                gens[sl] = io_resume_gen;
             }
+            SceUID fd = fds[sl];
             ok = fd >= 0 && sceIoLseek32(fd, tx->file_off, PSP_SEEK_SET) == (int)tx->file_off;
             if (ok && tx->palbytes) ok = sceIoRead(fd, ld_pal, tx->palbytes) == (int)tx->palbytes;
             /* por trozos de 32 KB cediendo entre uno y otro: de golpe (257 KB) la musica, que tambien se lee de la

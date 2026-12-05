@@ -18,14 +18,42 @@ static char basedir[128];
 
 const char *data_err(void) { return errbuf; }
 
+/* tools/dedupe.py (al armar dist/): un archivo igual que el de otra carpeta (anim.bin, sfx.bin, sfxbig.bin) no se copia
+ * dos veces; en su lugar queda NOMBRE.ref con la ruta del otro (relativa a la carpeta del juego). out: la ruta a abrir
+ * (la de path si existe o no hay .ref) */
+static void data_ref_path(const char *path, char *out, int n)
+{
+    snprintf(out, n, "%s", path);
+    FILE *f = fopen(path, "rb");
+    if (f) { fclose(f); return; }
+    char rp[256];
+    snprintf(rp, sizeof(rp), "%s.ref", path);
+    if (!(f = fopen(rp, "rb"))) return;
+    int l = (int)fread(rp, 1, sizeof(rp) - 1, f);
+    fclose(f);
+    while (l > 0 && (rp[l - 1] == '\n' || rp[l - 1] == '\r' || rp[l - 1] == ' ')) l--;
+    if (l <= 0) return;
+    rp[l] = 0;
+    snprintf(out, n, "%s", rp);
+}
+
+/* tools/dedupe.py: las texturas y mallas iguales en varios mapas van una sola vez en data/pool_tex.bin y
+ * data/pool_mesh.bin. En el directorio de tex.bin o mesh.bin su posicion lleva este bit */
+#define POOL_FLAG 0x80000000u
+
 static void *load_file(const char *name, int *size)
 {
-    char path[256];
-    snprintf(path, sizeof(path), "%s/%s", basedir, name);
+    char path[256], p0[256];
+    snprintf(p0, sizeof(p0), "%s/%s", basedir, name);
+    data_ref_path(p0, path, sizeof(path));
     unsigned int t0 = sceKernelGetSystemTimeLow();
     FILE *f = fopen(path, "rb");
     /* el mapa de Halloween (data/whw) solo lleva lo suyo: lo compartido con el clasico (hw_mesh.bin...) de data/ */
-    if (!f && !strcmp(basedir, "data/whw")) { snprintf(path, sizeof(path), "data/%s", name); f = fopen(path, "rb"); }
+    if (!f && !strcmp(basedir, "data/whw")) {
+        snprintf(p0, sizeof(p0), "data/%s", name);
+        data_ref_path(p0, path, sizeof(path));
+        f = fopen(path, "rb");
+    }
     if (!f) { snprintf(errbuf, sizeof(errbuf), "No se encuentra %s", path); return NULL; }
     fseek(f, 0, SEEK_END);
     int n = ftell(f);
@@ -221,17 +249,35 @@ static int ssm3_index(FILE *f, uint32_t **off, uint32_t **len)
     *len = malloc(4 * (n ? n : 1));
     if (!*off || !*len || (int)fread(*off, 4, n, f) != n) return -1;
     for (int i = 0; i < n; i++) {
-        uint32_t end = fsize;
-        for (int k = 0; k < n; k++)
-            if ((*off)[k] > (*off)[i] && (*off)[k] < end) end = (*off)[k];
-        (*len)[i] = end - (*off)[i];
+        uint32_t o = (*off)[i] & ~POOL_FLAG, end = fsize;
+        for (int k = 0; k < n; k++) {
+            uint32_t ok = (*off)[k] & ~POOL_FLAG;
+            if (ok > o && ok < end) end = ok;
+        }
+        (*len)[i] = end - o;
+    }
+    /* las de data/pool_mesh.bin: en su sitio, "POOL", la posicion en ese archivo y el tamano */
+    for (int i = 0; i < n; i++) {
+        if (!((*off)[i] & POOL_FLAG)) continue;
+        uint8_t st[12];
+        if (fseek(f, (*off)[i] & ~POOL_FLAG, SEEK_SET) || fread(st, 1, 12, f) != 12 || memcmp(st, "POOL", 4)) return -1;
+        (*off)[i] = rd32(st + 4) | POOL_FLAG;
+        (*len)[i] = rd32(st + 8);
     }
     return n;
 }
+static FILE *mesh_pool;   /* data/pool_mesh.bin, abierto mientras se leen mallas */
+static void mesh_pool_close(void) { if (mesh_pool) fclose(mesh_pool); mesh_pool = NULL; }
 
 /* lee una malla (off, len) de f en un bloque nuevo con la misma alineacion que tenia en el archivo */
 static void *mesh_read(FILE *f, uint32_t off, uint32_t len, Mesh *m)
 {
+    if (off & POOL_FLAG) {
+        if (!mesh_pool) mesh_pool = fopen("data/pool_mesh.bin", "rb");
+        if (!mesh_pool) return NULL;
+        f = mesh_pool;
+        off &= ~POOL_FLAG;
+    }
     uint8_t *blk = memalign(64, len + (off & 63) + 16);
     if (!blk) return NULL;
     if (fseek(f, off, SEEK_SET) || fread(blk + (off & 63), 1, len, f) != len) { free(blk); return NULL; }
@@ -263,18 +309,21 @@ static int load_meshes(void)
         mesh_blk[i] = mesh_read(f, mesh_foff[i], mesh_flen[i], &gd.meshes[i]);
         if (!mesh_blk[i]) {
             fclose(f);
+            mesh_pool_close();
             snprintf(errbuf, sizeof(errbuf), "Sin memoria para mesh.bin (malla %d de %d)", i, n);
             return -1;
         }
         kb += mesh_flen[i];
     }
     fclose(f);
+    mesh_pool_close();
     dlog("CARGA %-10s %6d KB en %4.0f ms (%d mallas)", "mesh.bin", kb / 1024, (sceKernelGetSystemTimeLow() - t0) / 1000.0f, n);
     return 0;
 }
 
-static FILE *texfile, *hwtexfile, *xmtexfile;
+static FILE *texfile, *hwtexfile, *xmtexfile, *pooltexfile;
 static char texpath[256], hwtexpath[256], xmtexpath[256];
+#define POOLTEX_PATH "data/pool_tex.bin"
 /* miniaturas del selector de mapas (src 3): cada una en la carpeta de su mapa (data/w16/thumb.bin...). Se abre su
  * archivo solo al leerla (pocas veces: al abrir los ajustes) */
 #define MAX_THUMBS 16
@@ -294,6 +343,7 @@ static void tex_files_reopen(void)
     hwtexfile = hwtexpath[0] ? fopen(hwtexpath, "rb") : NULL;
     if (xmtexfile) fclose(xmtexfile);
     xmtexfile = xmtexpath[0] ? fopen(xmtexpath, "rb") : NULL;
+    if (pooltexfile) { fclose(pooltexfile); pooltexfile = fopen(POOLTEX_PATH, "rb"); }
     tex_gen = io_resume_gen;
     dlog("REPOSO: archivos de texturas abiertos de nuevo (%s)", texpath[0] && !texfile ? "aun no, la tarjeta no esta lista" : "bien");
 }
@@ -308,15 +358,16 @@ static int read_tex_dir(FILE *f, void (*cb)(int i, const char *name, int w, int 
     uint32_t *offs = malloc(4 * (n ? n : 1));
     fread(offs, 4, n, f);
     for (int i = 0; i < n; i++) {
-        uint8_t th[48];
-        fseek(f, offs[i], SEEK_SET);
-        fread(th, 1, 48, f);
+        uint8_t th[52];
+        fseek(f, offs[i] & ~POOL_FLAG, SEEK_SET);
+        fread(th, 1, offs[i] & POOL_FLAG ? 52 : 48, f);
         char name[32];
         int l = th[0]; if (l > 31) l = 31;
         memcpy(name, th + 1, l); name[l] = 0;
         uint16_t w, hh, fmt, al;
         memcpy(&w, th + 32, 2); memcpy(&hh, th + 34, 2); memcpy(&fmt, th + 36, 2); memcpy(&al, th + 38, 2);
-        cb(i, name, w, hh, fmt, al, rd32(th + 40), rd32(th + 44), offs[i] + 48);
+        /* en data/pool_tex.bin (dedupe.py): detras de la cabecera, su posicion alli */
+        cb(i, name, w, hh, fmt, al, rd32(th + 40), rd32(th + 44), offs[i] & POOL_FLAG ? rd32(th + 48) | POOL_FLAG : offs[i] + 48);
     }
     free(offs);
     return n;
@@ -328,7 +379,11 @@ static void tex_dir_cb(int i, const char *name, int w, int h, int fmt, int alpha
     snprintf(t->name, sizeof(t->name), "%s", name);
     t->w = w; t->h = h; t->fmt = fmt; t->alpha = alpha;
     t->palbytes = pal; t->databytes = data;
-    t->file_off = off;
+    t->file_off = off & ~POOL_FLAG;
+    if (off & POOL_FLAG) {
+        t->src = 4;
+        if (!pooltexfile) pooltexfile = fopen(POOLTEX_PATH, "rb");
+    }
 }
 
 static int load_textures(void)
@@ -358,6 +413,7 @@ void data_tex_path(int i, char *out, int n)
      * salia de un sitio equivocado de ese archivo */
     int src = gd.tex[i].src;
     if (src == 3) snprintf(out, n, "%s/%s", cwd, thumb_path[i - thumb_first]);
+    else if (src == 4) snprintf(out, n, "%s/%s", cwd, POOLTEX_PATH);
     else if (src == 2) snprintf(out, n, "%s/%s", cwd, xmtexpath);
     else if (src) snprintf(out, n, "%s/%s", cwd, hwtexpath);
     else snprintf(out, n, "%s/%s/tex.bin", cwd, basedir);
@@ -375,7 +431,8 @@ int data_tex_read(int i, void *pal, void *data)
         return ok ? 0 : -1;
     }
     for (int tries = 0; tries < 2; tries++) {
-        FILE *f = t->src == 2 ? xmtexfile : t->src ? hwtexfile : texfile;
+        FILE *f = t->src == 4 ? pooltexfile : t->src == 2 ? xmtexfile : t->src ? hwtexfile : texfile;
+        if (!f && t->src == 4) { pooltexfile = fopen(POOLTEX_PATH, "rb"); continue; }
         if (!f) { tex_files_reopen(); continue; }
         if (fseek(f, t->file_off, SEEK_SET) == 0 && (!t->palbytes || fread(pal, 1, t->palbytes, f) == t->palbytes) &&
             fread(data, 1, t->databytes, f) == t->databytes)
@@ -412,7 +469,7 @@ int data_tex_load(int i)
  * Las texturas del tema tienen el mismo tamano y formato que las normales: al cambiar de tema solo cambia de que
  * archivo se leen, y si ya estaban cargadas se leen otra vez en el mismo sitio (no se tienen nunca las dos en
  * memoria). Las mallas (inspector y perro zombis) son pequenas: se cargan las dos y se intercambian. */
-typedef struct { uint32_t off, pal, data; uint16_t fmt, alpha; } TexSrc;
+typedef struct { uint32_t off, pal, data; uint16_t fmt, alpha; int src; } TexSrc;
 static TexSrc *tex_src[3];          /* [0] normal, [1] Halloween, [2] Navidad (data == 0: no hay) */
 static Mesh *mesh_alt;              /* la otra version de cada malla con tema (Halloween) */
 static int *mesh_alt_idx, mesh_nalt;
@@ -428,7 +485,7 @@ static void hw_dir_cb(int i, const char *name, int w, int h, int fmt, int alpha,
             dlog("AVISO la textura de Halloween %s no es como la normal: no se usa", name);
             return;
         }
-        tex_src[1][t] = (TexSrc){off, pal, data, (uint16_t)fmt, (uint16_t)alpha};
+        tex_src[1][t] = (TexSrc){off, pal, data, (uint16_t)fmt, (uint16_t)alpha, 1};
         return;
     }
     /* textura nueva de la 1.4 (Zombie Jake): se anade al final y se lee siempre de hw_tex.bin */
@@ -451,7 +508,7 @@ static void xm_dir_cb(int i, const char *name, int w, int h, int fmt, int alpha,
             dlog("AVISO la textura de Navidad %s no es como la normal: no se usa", name);
             return;
         }
-        tex_src[2][t] = (TexSrc){off, pal, data, (uint16_t)fmt, (uint16_t)alpha};
+        tex_src[2][t] = (TexSrc){off, pal, data, (uint16_t)fmt, (uint16_t)alpha, 2};
         return;
     }
 }
@@ -493,7 +550,7 @@ int data_theme_init_tex(void)
     for (int k = 0; k < 3; k++) tex_src[k] = calloc(n0 ? n0 : 1, sizeof(TexSrc));
     for (int t = 0; t < n0; t++) {
         Texture *x = &gd.tex[t];
-        tex_src[0][t] = (TexSrc){x->file_off, x->palbytes, x->databytes, (uint16_t)x->fmt, (uint16_t)x->alpha};
+        tex_src[0][t] = (TexSrc){x->file_off, x->palbytes, x->databytes, (uint16_t)x->fmt, (uint16_t)x->alpha, x->src};
     }
     tex_nbase = n0;
     snprintf(path, sizeof(path), "%s/xm_tex.bin", basedir);
@@ -590,6 +647,7 @@ static void xmas_meshes_apply(int on)
     }
     if (fn && fn != f) fclose(fn);
     if (f) fclose(f);
+    mesh_pool_close();
     dlog("Mallas %s: %d KB en %.0f ms", on ? "de Navidad" : "normales", kb / 1024, (sceKernelGetSystemTimeLow() - t0) / 1000.0f);
 }
 
@@ -768,7 +826,7 @@ void data_theme_set(int theme)
         int k = theme && tex_src[theme][t].data ? theme : 0;
         const TexSrc *s = &tex_src[k][t];
         Texture *x = &gd.tex[t];
-        x->src = k; x->file_off = s->off; x->fmt = s->fmt; x->alpha = s->alpha;
+        x->src = s->src; x->file_off = s->off;   /* la normal puede ir en pool_tex.bin (src 4) */ x->fmt = s->fmt; x->alpha = s->alpha;
     }
     if (theme == 1) swap_alt(mesh_alt, mesh_alt_idx, mesh_nalt);
     if (theme == 2) xmas_meshes_apply(1);
@@ -1249,9 +1307,16 @@ static void sfx_big_open(void)
     sb_want = calloc(gd.nsfx ? gd.nsfx : 1, sizeof(int));
     char cwd[160];
     if (!getcwd(cwd, sizeof(cwd))) cwd[0] = 0;
-    snprintf(sb_path, sizeof(sb_path), "%s/%s/sfxbig.bin", cwd, basedir);
+    char rel[160], res[160];
+    snprintf(rel, sizeof(rel), "%s/sfxbig.bin", basedir);
+    data_ref_path(rel, res, sizeof(res));   /* puede ser el de otro mapa (sfxbig.bin.ref, tools/dedupe.py) */
+    snprintf(sb_path, sizeof(sb_path), "%s/%s", cwd, res);
     FILE *f = fopen(sb_path, "rb");
-    if (!f) { snprintf(sb_path, sizeof(sb_path), "%s/data/sfxbig.bin", cwd); f = fopen(sb_path, "rb"); }
+    if (!f) {
+        data_ref_path("data/sfxbig.bin", res, sizeof(res));
+        snprintf(sb_path, sizeof(sb_path), "%s/%s", cwd, res);
+        f = fopen(sb_path, "rb");
+    }
     if (!f) { sb_path[0] = 0; return; }
     uint8_t h[8];
     int got = fread(h, 1, 8, f) == 8;
