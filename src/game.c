@@ -350,7 +350,7 @@ static struct {
     float speed, startZ, endZ, startY;
     V3 cam_off0, cam_pos0;         /* startCameraOffset y cameraPositionStart */
     V3 tgt_off0;                   /* CameraTargetStartOffset: posicion - objetivo al empezar */
-    float smx, smxv;               /* smoothCameraX (smoothdamp) */
+    float smx, smxv, smt;          /* smoothCameraX: valor, velocidad y objetivo (SmoothDampFloat) */
 } pg;
 
 /* puntuacion (GameStats) */
@@ -3412,7 +3412,7 @@ static void start_pogo(void)
     pg.cam_off0 = v3sub(cam_pos, cc.pos);         /* startCameraOffset */
     pg.cam_pos0 = cam_pos;                        /* cameraPositionStart */
     pg.tgt_off0 = v3sub(cam_pos, cam_target);     /* CameraTargetStartOffset */
-    pg.smx = cam_pos.x; pg.smxv = 0;
+    pg.smx = pg.smt = cam_pos.x; pg.smxv = 0;   /* new SmoothDampFloat(x): valor y objetivo, la x de la camara */
     scene_coins_toplevel_visible(1);      /* coinLineManager.ToggleLines(true): salen las monedas de arriba */
     /* PogostickCoinsManager.placeRow: por cada paso del salto, una fila de 3 monedas (una por carril) a la altura que
      * marca la curva en ese punto, asi que las monedas dibujan el arco del salto */
@@ -3454,7 +3454,9 @@ static void pogo_tick(float dt)
     }
     char_set_pos(pivot);
     /* camara: sigue la x del personaje a 3/4 suavizada, y pasa del sitio de la carrera al del salto */
-    pg.smx = smoothdamp(pg.smx, cc.pos.x * POGO_CAM_X_FACTOR, &pg.smxv, POGO_CAM_SMOOTH_X, dt);
+    /* smoothCameraX.Update() y DESPUES Target = x * 0.75: se mueve hacia el objetivo del fotograma anterior */
+    pg.smx = smoothdamp(pg.smx, pg.smt, &pg.smxv, POGO_CAM_SMOOTH_X, dt);
+    pg.smt = cc.pos.x * POGO_CAM_X_FACTOR;
     float warped = curve_eval(pogoCameraCurve, 4, np);
     V3 off = v3lerp(pg.cam_off0, v3(0, POGO_CAM_OFF_Y, POGO_CAM_OFF_Z), smoothstepf(0, 1, np));
     V3 cend = v3add(v3(pg.smx, pivot.y, ch.z), off);
