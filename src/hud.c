@@ -710,8 +710,11 @@ static int celeb_bg_mode(float e, float cx, float fade, int still)
         /* BragCelebration (1.12): el fondo no gira; las rayas (celebrationCloner) salen del centro hacia fuera */
         float cy = SCR_H * 0.5f, len = SCR_W * 0.9f;
         unsigned a0 = e < 0.3f ? (unsigned)(150 * e / 0.3f) : 150;
+        /* SetParticleAnimationSpeed(Lerp(0.5, 3.5, 1 - t / 3.5)): empiezan a 3.5 veces y frenan hasta la mitad mientras
+         * llega el personaje. ew: el tiempo recorrido a esa velocidad (la integral) */
+        float ew = e < 3.5f ? 3.5f * e - (3.0f / 7.0f) * e * e : 7.0f + 0.5f * (e - 3.5f);
         for (int i = 0; i < 16; i++) {
-            float ang = i * 6.2831853f / 16.0f, ph = fmodf(e * 0.6f + (i & 1) * 0.5f, 1.0f);
+            float ang = i * 6.2831853f / 16.0f, ph = fmodf(ew * 0.6f + (i & 1) * 0.5f, 1.0f);
             float l = len * (0.3f + 0.7f * ph), d = len * 0.15f + l * 0.5f;
             unsigned a = (unsigned)(a0 * (1.0f - ph));
             r_sprite_rot(ts, cx + cosf(ang) * d, cy + sinf(ang) * d, l, 22, ang, (a << 24) | 0xffffff);

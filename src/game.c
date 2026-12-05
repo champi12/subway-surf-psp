@@ -4709,18 +4709,21 @@ static void celeb_page_open(void)
     game_save_bg();
 }
 /* --- celebracion del record (BragCelebration de la 1.12): al acabar una carrera con mas puntos que el record, antes de
- * la pantalla de fin, el fondo de colores (quieto, con las rayas moviendose) y el personaje corriendo en su sitio, en el
- * centro (sobre el destello del fondo) y de costado, a media velocidad, como la pagina de desbloqueo de antes (lo
- * pidio el usuario: en el original llega desde lejos y no quedaba centrado). Arriba "Nuevo record" y la puntuacion.
- * Reutiliza el fondo de la pagina de desbloqueo (dos texturas pequenas) y el personaje que ya esta en la memoria */
-#define BRAG_TURN 55.0f       /* grados que se gira de costado respecto a la camara (al final del acercamiento) */
-#define BRAG_CAM_FAR 120.0f   /* distancia de la camara al empezar: el personaje se ve pequeno al fondo */
+ * la pantalla de fin, el fondo de colores (quieto, con las rayas moviendose) y el personaje corriendo. Arriba "Nuevo
+ * record" y la puntuacion. Reutiliza el fondo de la pagina de desbloqueo (dos texturas pequenas) y el personaje que ya
+ * esta en la memoria.
+ * UIModelController de la 1.13: el modelo va de hijo de TutorialPopupAnchor (en 3DMenuElements, z 400, que cuelga de
+ * la "2normal 3D Camera": perspectiva de 60 grados en el origen; todo en unidades de la UI) con escala 21 y giro
+ * Euler(30, 210, 10). AnimateRunningCharacterForBragCelebration lo lleva en 3.5 s de CHAR_FROM_POS (lejos, a la
+ * derecha) a CHAR_TO_POS (cerca, abajo a la izquierda) con la curva 2t - t^2, y la velocidad de "run" baja de 1 a 0.45
+ * (Clamp(1 - t / 3.5, 0.45, 1)). Aqui se pone la camara donde la veria el modelo (mismo encuadre) */
+#define BRAG_SECS 3.5f
 static float brag_t0 = -1;
 static int brag_score;
 int game_brag_show(void) { return brag_t0 >= 0; }
 float game_brag_time(void) { return brag_t0 < 0 ? 0 : game_time - brag_t0; }
 int game_brag_score(void) { return brag_score; }
-float game_brag_curve(void) { float t = game_brag_time() / 3.5f; if (t > 1) t = 1; return 2 * t - t * t; }
+float game_brag_curve(void) { float t = game_brag_time() / BRAG_SECS; if (t > 1) t = 1; return 2 * t - t * t; }
 static void brag_open(int score)
 {
     if (data_tex_find("ui_celeb_bg") < 0) return;   /* sin el fondo (datos sin la 1.11 o la 1.12) */
@@ -4731,10 +4734,10 @@ static void brag_open(int score)
     /* la carrera normal: no an.run, que se queda en "superRun" si se muere con las Super Sneakers (estira los pies y
      * lleva los pasos de las botas) o en la de la tabla */
     anim_play(&anim_char, "run");
-    celeb_run_speed(1.0f);   /* llega corriendo de verdad: a media velocidad, quieto en el sitio, se veia mal */
+    celeb_run_speed(1.0f);   /* empieza a su velocidad y frena (brag_tick) */
     nrt[n_sprayCan].rend = 0;
     set_node_active(n_meshSneakers, 0);
-    nrt[n_avatar].lrot = qeuler(0, CHARS_TURN + BRAG_TURN, 0);
+    nrt[n_avatar].lrot = qident();   /* el giro del original va en la camara (game_draw) */
     char_posing = 1;
     dlog("RECORD nuevo: %d (celebracion de la 1.12)", score);
 }
@@ -4742,6 +4745,9 @@ static void brag_tick(void)
 {
     if (brag_t0 < 0) return;
     if (state != GS_GAMEOVER) { brag_t0 = -1; celeb_run_speed(1.0f); return; }
+    /* runFactor = Clamp(1 - factor, 0.45, 1): frena al llegar y sigue corriendo despacio */
+    float v = 1.0f - game_brag_time() / BRAG_SECS;
+    celeb_run_speed(v < 0.45f ? 0.45f : v > 1 ? 1 : v);
 }
 static void brag_close(void)
 {
@@ -6040,19 +6046,26 @@ void game_draw(void)
             V3 f = v3scale(face, -1.0f), rt = v3norm(v3cross(v3(0, 1, 0), f));
             float cx = CHARS_CAM_X, cd = CHARS_CAM_D;
             if (game_brag_show()) {
-                /* celebracion del record (BragCelebration): el personaje en el centro y llegando desde lejos, como el
-                 * original. La curva va de 0 (al fondo, de frente, corriendo hacia la camara) a 1 (cerca y de costado):
-                 * se acerca la camara y se gira hasta la pose final */
+                /* BragCelebration: el modelo en el espacio de la camara 3D de la UI (en el origen, mirando a +z) es
+                 * ancla * modelo; la camara, vista desde el modelo, es su inversa. Se lleva al personaje de la pantalla */
+                static const V3 from = {382, -125, 750}, to = {-60, -150, -100};   /* CHAR_FROM_POS / CHAR_TO_POS */
                 float k = game_brag_curve();
-                float a = -BRAG_TURN * k * 0.017453293f, ca = cosf(a), sa = sinf(a);
-                V3 fb = v3(face.x * ca + face.z * sa, 0, -face.x * sa + face.z * ca);
-                f = v3scale(fb, -1.0f);
-                rt = v3norm(v3cross(v3(0, 1, 0), f));
-                cx = 0;
-                cd = BRAG_CAM_FAR + (CHARS_CAM_D - BRAG_CAM_FAR) * k;
+                M34 anc, mdl, ui, inv, cam;
+                /* TutorialPopupAnchor: (75, 10, 30) dentro de 3DMenuElements (0, 0, 400), girado -10 grados en x */
+                m34_trs(&anc, v3(75, 10, 430), q4(-0.08715575f, 0, 0, 0.99619472f), v3(1, 1, 1));
+                m34_trs(&mdl, v3add(from, v3scale(v3sub(to, from), k)), qeuler(30, 210, 10), v3(21, 21, 21));
+                m34_mul(&ui, &anc, &mdl);
+                m34_inverse(&inv, &ui);                       /* la camara en el espacio del modelo */
+                m34_mul(&cam, &nrt[n_avatar].world, &inv);    /* ...y en el mundo */
+                for (int c = 0; c < 3; c++) {                 /* sin la escala: solo los ejes */
+                    V3 ax = v3norm(m34_col(&cam, c));
+                    cam.m[c * 3] = ax.x; cam.m[c * 3 + 1] = ax.y; cam.m[c * 3 + 2] = ax.z;
+                }
+                r_set_camera_matrix(&cam, 60.0f);
+            } else {
+                V3 tgt = v3add(chest, v3scale(rt, cx));
+                r_set_camera(v3sub(chest, v3scale(f, cd)), tgt, 60.0f);
             }
-            V3 tgt = v3add(chest, v3scale(rt, cx));
-            r_set_camera(v3sub(chest, v3scale(f, cd)), tgt, 60.0f);
             scene_draw_subtree(n_character);
             outfit_draw_accessory();
             r_flush_transparent();
