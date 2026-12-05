@@ -100,6 +100,7 @@ void spawn_egg_selection(int node, int chosen, int *visit, int *nv, int max)
     if (gd2 >= 0) { if (put_doll && gdl == gd2) { if (*nv < max) visit[(*nv)++] = gd2; } else scene_set_active_recursive(gd2, 0); }
     if (gd3 >= 0) { if (put_doll && gdl == gd3) { if (*nv < max) visit[(*nv)++] = gd3; } else scene_set_active_recursive(gd3, 0); }
     if (gd4 >= 0) { if (put_doll && gdl == gd4) { if (*nv < max) visit[(*nv)++] = gd4; } else scene_set_active_recursive(gd4, 0); }
+    if (gd5 >= 0) { if (put_doll && gdl == gd5) { if (*nv < max) visit[(*nv)++] = gd5; } else scene_set_active_recursive(gd5, 0); }
 }
 
 void spawn_perform_selection(int sp, int *visit, int *nv, int max)

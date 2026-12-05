@@ -3270,6 +3270,7 @@ static void start_jetpack(int headstart, float hs_dist)
 #if DEVLOG
     jt1 = sceKernelGetSystemTimeLow();
 #endif
+    scene_coins_toplevel_clear();   /* Jetpack.Begin de la 1.13: CoinLineManager.ClearTopLevelLines (solo hace algo en Pekin) */
     /* Jetpack de la 1.5+: al despegar dentro de un tunel se rompe el techo y se sale de el (ForceLeaveSubway) */
     if (ch.isInsideSubway) subway_leave_all();
     jp.cam_off0 = v3sub(cam_pos, cc.pos);
@@ -3421,7 +3422,9 @@ static void start_pogo(void)
         for (int tr = 0; tr < 3; tr++)
             coin_spawn(v3add(track_pos(track_get_x(tr), z), v3(0, y, 0)), -2);
     }
-    an.run = "pogostick_SpinMove"; an.dodgeLeft = "pogostick_changeLane_left"; an.dodgeRight = "pogostick_changeLane_right";
+    /* PogostickOnStart: pogostickClips.run es {SpinMove, kicking}, uno al azar */
+    an.run = rnd_i(2) ? "pogostick_kicking" : "pogostick_SpinMove";
+    an.dodgeLeft = "pogostick_changeLane_left"; an.dodgeRight = "pogostick_changeLane_right";
     if (anim_find(&anim_char, an.run) < 0) { an.run = "run"; an.dodgeLeft = an.run; an.dodgeRight = an.run; }
     anim_crossfade(&anim_char, an.run, 0.2f);
     play_ci(&snd_powerup);
@@ -3443,8 +3446,9 @@ static void pogo_tick(float dt)
     if (np <= POGO_FADE_IN) pivot.y = lerpf(pg.startY, pivot.y, np / POGO_FADE_IN);
     if (np > POGO_HANGTIME && !pg.hangtime) {
         pg.hangtime = 1;                  /* NotifyHangtime: la animacion del aire */
-        if (anim_find(&anim_char, "pogostick_Hangtime_flying") >= 0)
-            anim_crossfade(&anim_char, "pogostick_Hangtime_flying", 0.2f);
+        /* pogostickClips.hangtime es {front_flip1, flying, front_flip1}: dos de cada tres, voltereta */
+        const char *h = rnd_i(3) == 1 ? "pogostick_Hangtime_flying" : "pogostick_Hangtime_front_flip1";
+        if (anim_find(&anim_char, h) >= 0) anim_crossfade(&anim_char, h, 0.2f);
     }
     char_set_pos(pivot);
     /* camara: sigue la x del personaje a 3/4 suavizada, y pasa del sitio de la carrera al del salto */
@@ -3463,13 +3467,18 @@ static void pogo_tick(float dt)
     /* fin del salto: a correr con el empujon final (CalculateJumpVerticalSpeed(finalJumpSpeed)) */
     pg.hangtime = 0;
     cc.detect = 1;
-    scene_coins_toplevel_visible(0);      /* vuelven a esconderse: ya no se llega a ellas */
+    /* las monedas altas que ha ensenado se quedan (el original no llama nunca a ToggleLines(false)): se puede caer en el
+     * techo de un tunel y cogerlas. Las lineas que se coloquen despues ya salen escondidas */
     set_node_active(n_meshPogo, 0);
     coins_release_inair();
     mods_resume();
     running_begin();
     ch.verticalSpeed = jump_vs(POGO_FINAL_JUMP);
+    /* PogostickOnStop: con la tabla, OnSwitchToHoverboard; si no, OnSwitchToRunning (o zapatillas) y OnHangtime en el
+     * acto, porque cae desde 160. ChangeAnimations solo cambia de animacion con los pies en el suelo: sin esto seguia la
+     * del pogo durante la caida, con el pogo ya escondido, y parecia agarrado a algo invisible */
     ChangeAnimations();
+    anim_crossfade(&anim_char, mods[MOD_HOVERBOARD].active ? an.run : an.hangtime, 0.2f);
     play_ci(&snd_powerdown);
     dlog("POGO fin a %d m", ginfo.meters);
 }
@@ -5910,6 +5919,13 @@ void game_update(float dt)
         /* respiracion: la columna sube y baja 1 grado cada 2,4 s (la pose es un solo fotograma) */
         float b = sinf(game_time * (2.0f * 3.14159265f / 2.4f));
         nrt[n_spine].lrot = qmul(nrt[n_spine].lrot, qeuler(b, 0, 0));
+    }
+    /* CopyTransform.LateUpdate de la 1.13: en el pogo la malla (powerups/pogostick) toma la posicion y el giro locales de
+     * powerups/hoverBoard, que es lo que animan los clips pogostick_* (son hermanos; la escala no se copia). Sin esto se
+     * quedaba en su pose de reposo y el personaje parecia agarrado a algo invisible */
+    if (state == GS_POGO && n_meshPogo >= 0 && n_meshHoverboard >= 0) {
+        nrt[n_meshPogo].lpos = nrt[n_meshHoverboard].lpos;
+        nrt[n_meshPogo].lrot = nrt[n_meshHoverboard].lrot;
     }
     DBG_PHASE(main, "game_update: anim_apply guardia/perro");
     anim_apply(&anim_guard);

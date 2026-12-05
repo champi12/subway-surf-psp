@@ -2446,9 +2446,11 @@ def tint_by_mask(base, pal, mask, wrap=True):
 
 
 # precios (CharacterThemes de la 1.11): por personaje, el precio en llaves de cada traje (0 = gratis)
-OUTFIT_PRICE = {'slick': [0, 30], 'tricky': [25, 40], 'tag': [15, 30], 'spike': [25, 40]}
-# el personaje tal como lo nombra el port (chars[]): Jake=0 (slick), Tricky=1
-OUTFIT_CHAR = {'slick': 0, 'tricky': 1, 'tag': 11, 'spike': 3}   # 1.12: Tagbot=11 y Spike=3
+# llaves de cada traje (CharacterThemes..cctor). Fresh, de la 1.13: Basket 40 y Smooth 25
+OUTFIT_PRICE = {'slick': [0, 30], 'tricky': [25, 40], 'tag': [15, 30], 'spike': [25, 40], 'fresh': [40, 25]}
+# el personaje tal como lo nombra el port (chars[]): Jake=0 (slick), Tricky=1. Sin estar aqui, sus trajes no se
+# exportan: asi se quedaban fuera los de Fresh
+OUTFIT_CHAR = {'slick': 0, 'tricky': 1, 'tag': 11, 'spike': 3, 'fresh': 2}   # 1.12: Tagbot=11 y Spike=3; 1.13: Fresh=2
 
 
 def export_outfits(scx, boards, outdir, write=True):

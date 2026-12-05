@@ -1392,7 +1392,7 @@ static void draw_beijing_popup(void)
     r_rect(0, 0, SCR_W, SCR_H, 0x82000000);
     float w = 444, h = 214, x = (SCR_W - w) * 0.5f, y = 18;
     panel(x, y, w, h);
-    const unsigned C_BEI = 0xff2020c4u;   /* rojo de Pekin */
+    const unsigned C_BEI = 0xff407d1cu;   /* verde de Pekin (WEEKLYHUNT_COLOR_SPLASH de la 1.13, como el de Paris) */
     float bx = x + 82, by = y + 64;
     ui_sliced(a_ui, "backgroud_callout_square", bx - U(80), by - U(62), U(160), U(124), UIS, C_BEI);
     spr_c("background_callout_triangle", bx + U(84), by + U(4), U(20), U(20), C_BEI);
@@ -1451,8 +1451,10 @@ static void draw_hunt_button(void)
      *   1.10 Tokio (GuidelineButton itemHunt):    rosa  (244,46,183)  y la muneca
      *   1.11 Miami (GuidelineButton itemHunt):    verde (19,211,149)  y el flamenco
      *   1.12 Paris:                               azul  (23,114,199)  y la torre Eiffel (WEEKLYHUNT_COLOR_SPLASH)
+     *   1.13 Pekin:                               verde (28,125,64)   y el dragon (el de su GlobalColors)
      * (antes: Roma en rojo, Miami en azul y el borde descolocado: asomaba el color por la derecha y por abajo) */
-    unsigned fill = kind == 1 ? 0xff1caa5bu : kind == 3 ? 0xff95d313u : kind == 4 ? 0xffc77217u : 0xffb72ef4u;
+    unsigned fill = kind == 1 ? 0xff1caa5bu : kind == 3 ? 0xff95d313u : kind == 4 ? 0xffc77217u :
+                    kind == 5 ? 0xff407d1cu : 0xffb72ef4u;
     float x0 = cx - sz * 0.5f, y0 = cy - sz * 0.5f, m = U(3);
     ui_sliced(a_ui, "button_generic_1", x0, y0, sz, sz, UIS, fill);
     ui_sliced(a_ui, "button_generic_2_outline", x0 - m, y0 - m, sz + 2 * m, sz + 2 * m, UIS, 0xffd6d6d6u);
@@ -1503,12 +1505,16 @@ static void draw_hunt_popup(void)
     float w = 400, h = 252, x = (SCR_W - w) * 0.5f, y = 10;
     panel(x, y, w, h);
     labc(1, SCR_W * 0.5f, y + 18, 26, C_NAVY, 1, 1, TR("Caza semanal", "Weekly Hunt"));
-    int hc = game_hunt_city() == 3 ? 2 : game_hunt_city() == 2 ? 1 : 0;   /* 0 Tokio, 1 Miami, 2 Paris */
-    labc(0, SCR_W * 0.5f, y + 38, 15, 0xffb07a1eu, 1, 1, hc == 2 ? TR("París", "Paris") : hc ? "Miami" : TR("Tokio", "Tokyo"));
-    static const char *const prizes[3][5][2] = {
+    /* 0 Tokio, 1 Miami, 2 Paris, 3 Pekin (antes Pekin caia en Tokio: su nombre, sus premios y "Busca munecas") */
+    int hc = game_hunt_city() == 4 ? 3 : game_hunt_city() == 3 ? 2 : game_hunt_city() == 2 ? 1 : 0;
+    labc(0, SCR_W * 0.5f, y + 38, 15, 0xffb07a1eu, 1, 1, hc == 3 ? TR("Pekín", "Beijing") : hc == 2 ? TR("París", "Paris")
+                                                        : hc ? "Miami" : TR("Tokio", "Tokyo"));
+    /* los mismos que da hunt_picked (game.c) al completar cada semana */
+    static const char *const prizes[4][5][2] = {
         {{"", ""}, {"10 hoverboards", "10 Hoverboards"}, {"7 llaves", "7 Keys"}, {"Súper caja misteriosa", "Super Mystery Box"}, {"Tabla Cherry", "Cherry Board"}},
         {{"", ""}, {"6 Score Boosters", "6 Score Boosters"}, {"5 Headstart 1000", "5 Mega Headstarts"}, {"10 llaves", "10 Keys"}, {"Súper caja misteriosa", "Super Mystery Box"}},
         {{"", ""}, {"20 hoverboards", "20 Hoverboards"}, {"4 llaves", "4 Keys"}, {"12 Headstart 1000", "12 Mega Headstarts"}, {"4 Score Boosters", "4 Score Boosters"}},
+        {{"", ""}, {"8 hoverboards", "8 Hoverboards"}, {"6 llaves", "6 Keys"}, {"Súper caja misteriosa", "Super Mystery Box"}, {"Tabla Dragon", "Dragon Board"}},
     };
     const char *const (*prize)[2] = prizes[hc];
     int wk = game_hunt_week();
@@ -1521,7 +1527,8 @@ static void draw_hunt_popup(void)
         labc(1, tx, ry + 11, 17, cur ? 0xff7ff0ffu : C_WHITE, 2, 1, buf);
         if (i > wk) {
             labfit(0, tx, ry + 27, 15, w - 120, C_WHITE, 2, 1, TR("Aún no ha empezado", "Not started yet"));
-            snprintf(buf, sizeof(buf), hc == 2 ? TR("Busca %d torres Eiffel", "Find %d Eiffel Towers")
+            snprintf(buf, sizeof(buf), hc == 3 ? TR("Busca %d dragones", "Find %d dragons")
+                                     : hc == 2 ? TR("Busca %d torres Eiffel", "Find %d Eiffel Towers")
                                      : hc ? TR("Busca %d objetos", "Find %d items") : TR("Busca %d muñecas", "Find %d dolls"), goal);
             labc(0, tx, ry + 39, 13, C_HUNT, 2, 1, buf);
         } else {
@@ -1882,7 +1889,8 @@ static void draw_chars(void)
     /* dentro del selector de trajes, el nombre del traje marcado (CharacterThemes *_THEME_TITLE); si no, el del personaje */
     int tho = outfits_avail() && char_theme_count(cid) && game_theme_mode() ? game_theme_hi() : 0;
     float nw = lab(0, 14, 8, 30, C_NAME, 0, 0, tho > 0 ? game_theme_name(cid, tho) : char_name(i));
-    if (limited) lab(0, 16, 40, 15, C_LIMITED, 0, 0, limited == 9 ? TR("Especial de París", "Paris Special")
+    if (limited) lab(0, 16, 40, 15, C_LIMITED, 0, 0, limited == 10 ? TR("Especial de Pekín", "Beijing Special")
+                                                   : limited == 9 ? TR("Especial de París", "Paris Special")
                                                    : limited == 8 ? TR("Especial de Miami", "Miami Special")
                                                    : limited == 7 ? TR("Especial de Tokio", "Tokyo Special")
                                                    : limited == 6 ? TR("Especial de Sídney", "Sydney Special")

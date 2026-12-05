@@ -70,6 +70,7 @@ int coin_spawn(V3 pos, int owner);
 /* 1.13: las lineas de monedas mas altas que esto van escondidas hasta que el pogo las ensena (-1: sin la mecanica) */
 extern float scene_coin_toplevel_y;
 void scene_coins_toplevel_visible(int vis);
+void scene_coins_toplevel_clear(void);   /* las quita (el jetpack de la 1.13) */
 void coin_release_owner(int owner);
 void coins_release_inair(void);
 void coins_draw(void);

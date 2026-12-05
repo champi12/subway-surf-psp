@@ -249,6 +249,16 @@ void scene_coins_toplevel_visible(int vis)
         if (coins[i].active && coins[i].pos.y > scene_coin_toplevel_y) coins[i].visible = vis ? 1 : 0;
 }
 
+/* CoinLineManager.ClearTopLevelLines (lo llama Jetpack.Begin de la 1.13): quita las monedas de las lineas altas. Sin
+ * esto, si el pogo las habia ensenado, el jetpack (que vuela a 95) se llevaba las de 91 de regalo */
+void scene_coins_toplevel_clear(void)
+{
+    if (scene_coin_toplevel_y < 0) return;
+    for (int i = 0; i < MAX_COINS; i++)
+        if (coins[i].active && coins[i].owner >= 0 && coins[i].pos.y > scene_coin_toplevel_y &&
+            node_comp(coins[i].owner, C_COINLINE, NULL)) coins[i].active = 0;
+}
+
 int coin_spawn(V3 pos, int owner)
 {
     for (int i = 0; i < MAX_COINS; i++) {
