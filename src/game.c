@@ -302,6 +302,9 @@ static int from_jetpack; float from_jet_t; V3 from_jet_pos, from_jet_tgt;
 /* Running.Begin de la 1.13: al volver a correr por encima de 100 (el pogo acaba a 160) transitionFromPogostick: la camara
  * baja pegada al personaje mientras cae y la transicion dura transitionTimeMax, mas deprisa al tocar suelo */
 static int from_pogo;
+/* transitionTimeLength (se acorta al tocar suelo) y las alturas relativas del principio: cameraPositionStartOffset.y
+ * (personaje - camara) y cameraTargetStartOffset.y (camara - objetivo) */
+static float pogo_tlen, pogo_cam_dy, pogo_tgt_dy;
 #define POGO_LAND_Y 100.0f            /* por encima: viene del pogo (entre 70 y 100 es el jetpack) */
 #define POGO_LAND_Y_SMOOTH 0.01f      /* ySmoothDurationPogostick de la escena (la normal es 0.1) */
 #define POGO_LAND_TRANSITION 1.0f     /* transitionTimeMax */
@@ -3051,6 +3054,9 @@ static void running_begin(void)
     from_jet_t = 0;
     from_jet_pos = cam_pos;
     from_jet_tgt = cam_target;
+    pogo_tlen = POGO_LAND_TRANSITION;
+    pogo_cam_dy = cc.pos.y - cam_pos.y;      /* antes de bajarlo 2 (CharacterController.Move(down * 2)) */
+    pogo_tgt_dy = cam_pos.y - cam_target.y;
     ch.fallAnim = 0;
     cc_move(&cc, v3(0, -2, 0));
     ch.fallAnim = 1;
@@ -3150,7 +3156,13 @@ static void follow_camera(float dt)
     V3 position = cc.pos;
     /* tras el pogo, mientras cae, la camara va a su altura (asi se ve donde va a caer); manda sobre las zapatillas,
      * que la dejarian a medio camino entre los 160 del salto y el personaje */
-    if (from_pogo && !cc.grounded) sm_y_target = position.y;
+    if (from_pogo) {
+        /* Running.Begin de la 1.13: transitionFromPogostick */
+        if (cc.grounded) pogo_tlen -= dt * POGO_LAND_SPEEDUP;   /* transitionTimeLength -= dt * speedupTransitionTime */
+        if (mods[MOD_SNEAKERS].active) sm_y_target = position.y;
+        else if (cc.grounded) sm_y_target = ch.lastGroundedY;
+        else if (position.y < ch.lastGroundedY) sm_y_target = position.y;
+    }
     else if (mods[MOD_SNEAKERS].active) sm_y_target = 0.5f * (ch.lastGroundedY + position.y);
     else if (cc.grounded) sm_y_target = ch.lastGroundedY;
     else if (position.y < ch.lastGroundedY) sm_y_target = position.y;
@@ -3176,7 +3188,7 @@ static void follow_camera(float dt)
      * anadio la 1.4 con un techo fijo de 72 y la 1.5.2 con el de cada tunel, su collider menos 3). Antes el port usaba
      * 64 para los dos: en la 1.5.2 los techos de la estacion y de los pilares estan a 59,5 y la camara se metia por
      * encima. Se baja la camara y el punto al que mira con ella, manteniendo la direccion (Running.cs) */
-    if (ch.isInsideSubway) {
+    if (ch.isInsideSubway && !from_pogo) {   /* tras el pogo no hay techo (y al acabar ForceLeaveSubway) */
         /* cada mapa con la regla de su version: en el clasico los colliders "Subway" llegan a 198 (la 1.4 usaba un
          * techo fijo de 72 por eso); en el de la 1.5.2 miden 75 (metro) y 59,5 (techos de estacion y pilares) */
         extern int r_light;
@@ -3184,7 +3196,20 @@ static void follow_camera(float dt)
         V3 off = v3sub(te, pe);
         if (pe.y > maxy) { pe.y = maxy; te = v3add(pe, off); }
     }
-    if (from_jetpack) {
+    if (from_pogo) {
+        /* tras el pogo (1.13): x y z van ya a su sitio; la altura parte de la que tenia la camara respecto al personaje
+         * (asi baja con el mientras cae) y llega a la normal en linea recta. Antes iba desde el sitio fijo donde acabo
+         * el salto y el personaje caia por debajo de la camara: parecia que caia encima de algo y luego bajaba */
+        float r = pogo_tlen > 0 ? clamp01(from_jet_t / pogo_tlen) : 1.0f;
+        cam_pos = v3(pe.x, lerpf(position.y - pogo_cam_dy, pe.y, r), pe.z);
+        cam_target = v3(te.x, lerpf(cam_pos.y - pogo_tgt_dy, te.y, r), te.z);
+        if (r >= 1) {
+            from_jetpack = from_pogo = 0;
+            sm_y = position.y; sm_yv = 0;   /* y = new SmoothDampFloat(posicion.y, ySmoothDuration) */
+            subway_leave_all();             /* ForceLeaveSubway */
+        }
+        from_jet_t += dt;
+    } else if (from_jetpack) {
         /* tras el pogo: transitionTimeMax, y al tocar suelo la transicion corre speedupTransitionTime veces mas deprisa;
          * tras el jetpack, la de siempre del port */
         float r = clamp01(from_jet_t / (from_pogo ? POGO_LAND_TRANSITION : 2.0f));
