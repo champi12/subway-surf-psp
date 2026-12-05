@@ -576,7 +576,7 @@ static int save_pending;
 int miami_season(void);
 int paris_season(void);
 static const int hunt_goal[5][5] = {{0}, {0, 25, 40, 30, 60}, {0, 40, 25, 60, 30}, {0, 30, 25, 40, 30},
-                                    {0, 35, 30, 45, 60}};
+                                    {0, 10, 30, 40, 60}};   /* Pekin: WeeklyHuntManager.prizeData de la 1.13 */
 static int hunt_items[5][5], hunt_year[5];
 static int hunt_box, hunt_box_city;              /* semana y ciudad cuyo premio esta por abrir */
 static int hunt_run;                             /* IsAnyPeriodActive al empezar la carrera */
@@ -672,7 +672,7 @@ static void hunt_picked(void)
             {{"", ""}, {"10 hoverboards", "10 Hoverboards"}, {"7 llaves", "7 Keys"}, {"Súper caja misteriosa", "Super Mystery Box"}, {"Tabla Cherry", "Cherry board"}},
             {{"", ""}, {"6 Score Boosters", "6 Score Boosters"}, {"5 Headstart 1000", "5 Mega Headstarts"}, {"10 llaves", "10 Keys"}, {"Súper caja misteriosa", "Super Mystery Box"}},
             {{"", ""}, {"20 hoverboards", "20 Hoverboards"}, {"4 llaves", "4 Keys"}, {"12 Headstart 1000", "12 Mega Headstarts"}, {"4 Score Boosters", "4 Score Boosters"}},
-            {{"", ""}, {"8 hoverboards", "8 Hoverboards"}, {"6 llaves", "6 Keys"}, {"Súper caja misteriosa", "Super Mystery Box"}, {"Tabla Dragon", "Dragon board"}},
+            {{"", ""}, {"2 llaves", "2 Keys"}, {"20 hoverboards", "20 Hoverboards"}, {"6 Score Boosters", "6 Score Boosters"}, {"Tabla Dragon", "Dragon board"}},
         };
         hud_slide(TR("¡Caza semanal completada!", "Weekly Hunt complete!"), TR(pz[hc][w][0], pz[hc][w][1]));
     }
@@ -1328,7 +1328,9 @@ static void change_track_start(int move, float duration)
     int newIdx = ch.trackIndexTarget + move;
     float dist = fabsf((float)newIdx - ch.trackIndexPosition);
     float dir = signf((float)(newIdx - ch.trackIndexTarget));
-    if (cc.grounded) {
+    /* CharacterRendering.OnChangeTrack de la 1.13: sin animacion de esquivar mientras PogoStick.isActive. En el pogo el
+     * personaje sigue con la suya (el bote o la voltereta); antes metia el cambio de carril en 0,02 s en pleno aire */
+    if (cc.grounded && state != GS_POGO) {
         const char *da = dir < 0 ? an.dodgeLeft : an.dodgeRight;
         if (state == GS_JETPACK && jet18) {
             da = jet_dodge(dir < 0); an.run = jet_run();
@@ -3426,7 +3428,7 @@ static void start_pogo(void)
     an.run = rnd_i(2) ? "pogostick_kicking" : "pogostick_SpinMove";
     an.dodgeLeft = "pogostick_changeLane_left"; an.dodgeRight = "pogostick_changeLane_right";
     if (anim_find(&anim_char, an.run) < 0) { an.run = "run"; an.dodgeLeft = an.run; an.dodgeRight = an.run; }
-    anim_crossfade(&anim_char, an.run, 0.2f);
+    anim_crossfade(&anim_char, an.run, 0.3f);   /* Animation.CrossFade(nombre): el fundido por defecto de Unity, 0,3 s */
     play_ci(&snd_powerup);
     dlog("POGO inicio: %.0f de salto, %.0f de alto (mapa de Pekin)", (double)POGO_JUMP_DISTANCE, (double)POGO_JUMP_HEIGHT);
 }
@@ -5366,6 +5368,14 @@ static void mystery_open_type(int super)
             else if (w == 3) { ginfo.hs2000 += 12; snprintf(ginfo.reward, sizeof(ginfo.reward), "12 Headstart 1000"); ginfo.reward_icon = "icon_upgrades_headstart2000"; }
             else { ginfo.boosters += 4; snprintf(ginfo.reward, sizeof(ginfo.reward), "4 Score Boosters"); ginfo.reward_icon = "ui_booster"; }
             w = 0;
+        } else if (hunt_box_city == 4) {
+            /* WeeklyHuntManager.prizeData de la 1.13 (Pekin): 2 llaves, 20 hoverboards, 6 Score Boosters o la tabla
+             * Dragon (esa ya se dio en hunt_picked al coger el dragon 60). Antes caia en los premios de Tokio */
+            if (w == 1) { keys += 2; snprintf(ginfo.reward, sizeof(ginfo.reward), TR("2 llaves", "2 Keys")); ginfo.reward_icon = "ui_key"; }
+            else if (w == 2) { ginfo.hoverboards += 20; snprintf(ginfo.reward, sizeof(ginfo.reward), "20 hoverboards"); ginfo.reward_icon = "icon_upgrades_hoverboard"; }
+            else if (w == 3) { ginfo.boosters += 6; snprintf(ginfo.reward, sizeof(ginfo.reward), "6 Score Boosters"); ginfo.reward_icon = "ui_booster"; }
+            else { snprintf(ginfo.reward, sizeof(ginfo.reward), TR("Tabla Dragon", "Dragon board")); ginfo.reward_icon = "ui_hunt113"; }
+            w = 0;
         }
         if (w == 0) { }
         else if (w == 1) { ginfo.hoverboards += 10; snprintf(ginfo.reward, sizeof(ginfo.reward), "10 hoverboards"); ginfo.reward_icon = "icon_upgrades_hoverboard"; }
@@ -6381,7 +6391,8 @@ void game_load(void)
     if (ne3 >= 4 && (e3[3] >> 30 & 1)) {
         tokyo_popup_year = e3[0];
         for (int w = 1; w <= 4; w++) hunt_items[1][w] = (e3[1] >> (7 * (w - 1))) & 127;
-        hunt_year[1] = e3[2] & 0xff; hunt_box = (e3[2] >> 8) & 7; hunt_box_city = (e3[2] >> 12) & 3;
+        /* la ciudad con 3 bits: con & 3 la de Pekin (4) se leia 0 y la linea de abajo la convertia en Tokio */
+        hunt_year[1] = e3[2] & 0xff; hunt_box = (e3[2] >> 8) & 7; hunt_box_city = (e3[2] >> 12) & 7;
         if (hunt_box && !hunt_box_city) hunt_box_city = 1;
         if (ne3 >= 7) {
             for (int w = 1; w <= 4; w++) hunt_items[2][w] = (e3[5] >> (7 * (w - 1))) & 127;

@@ -1514,38 +1514,49 @@ static void draw_hunt_popup(void)
         {{"", ""}, {"10 hoverboards", "10 Hoverboards"}, {"7 llaves", "7 Keys"}, {"Súper caja misteriosa", "Super Mystery Box"}, {"Tabla Cherry", "Cherry Board"}},
         {{"", ""}, {"6 Score Boosters", "6 Score Boosters"}, {"5 Headstart 1000", "5 Mega Headstarts"}, {"10 llaves", "10 Keys"}, {"Súper caja misteriosa", "Super Mystery Box"}},
         {{"", ""}, {"20 hoverboards", "20 Hoverboards"}, {"4 llaves", "4 Keys"}, {"12 Headstart 1000", "12 Mega Headstarts"}, {"4 Score Boosters", "4 Score Boosters"}},
-        {{"", ""}, {"8 hoverboards", "8 Hoverboards"}, {"6 llaves", "6 Keys"}, {"Súper caja misteriosa", "Super Mystery Box"}, {"Tabla Dragon", "Dragon Board"}},
+        {{"", ""}, {"2 llaves", "2 Keys"}, {"20 hoverboards", "20 Hoverboards"}, {"6 Score Boosters", "6 Score Boosters"}, {"Tabla Dragon", "Dragon Board"}},
     };
+    /* colores de las filas: los de GlobalColors de cada version (WEEKLYHUNT_ACTIVE_* / INACTIVE_*). Tokio con su rosa de
+     * la 1.10 (y Miami igual: sin su APK no se sabe el suyo); Paris (1.12) azul y crema; Pekin (1.13) rojo y dorado */
+    static const struct { unsigned bg_on, bg_off, wk_on, wk_off, main_off, txt, prog_on, circ_on, circ_off; } pal[4] = {
+        {C_HUNT, C_HUNT_LIGHT, 0xff7ff0ffu, C_WHITE, C_WHITE, C_HUNT, C_WHITE, 0xffe68cf8u, 0xfff0c8fau},
+        {C_HUNT, C_HUNT_LIGHT, 0xff7ff0ffu, C_WHITE, C_WHITE, C_HUNT, C_WHITE, 0xffe68cf8u, 0xfff0c8fau},
+        {0xffcf9747u, 0xffa6d5e7u, 0xff4acaf9u, 0xff182465u, 0xff0076f1u, 0xff182465u, 0xff4acaf9u, 0xff4acaf9u, 0xffc3e7f1u},
+        {0xff2a22cdu, 0xff49d2ffu, 0xff3cc5ffu, 0xff2a22cdu, 0xff41b900u, 0xff2a22cdu, 0xff3cc5ffu, 0xff26befeu, 0xffaff3ffu},
+    };
+    const unsigned c_bg_on = pal[hc].bg_on, c_bg_off = pal[hc].bg_off, c_wk_on = pal[hc].wk_on, c_wk_off = pal[hc].wk_off;
+    const unsigned c_main_off = pal[hc].main_off, c_txt = pal[hc].txt, c_prog_on = pal[hc].prog_on;
+    const unsigned c_circ_on = pal[hc].circ_on, c_circ_off = pal[hc].circ_off;
     const char *const (*prize)[2] = prizes[hc];
     int wk = game_hunt_week();
     float ry = y + 52, rh = 46, gap = 4;
     for (int i = 1; i <= 4; i++, ry += rh + gap) {
         int have = game_hunt_items(i), goal = game_hunt_goal(i), cur = i == wk, done = have >= goal;
-        ui_sliced(a_ui, "whitebox", x + 12, ry, w - 24, rh, UIS, cur ? C_HUNT : C_HUNT_LIGHT);
+        ui_sliced(a_ui, "whitebox", x + 12, ry, w - 24, rh, UIS, cur ? c_bg_on : c_bg_off);
         float tx = x + w - 70;
         snprintf(buf, sizeof(buf), TR("Semana %d", "Week %d"), i);
-        labc(1, tx, ry + 11, 17, cur ? 0xff7ff0ffu : C_WHITE, 2, 1, buf);
+        labc(1, tx, ry + 11, 17, cur ? c_wk_on : c_wk_off, 2, 1, buf);
         if (i > wk) {
-            labfit(0, tx, ry + 27, 15, w - 120, C_WHITE, 2, 1, TR("Aún no ha empezado", "Not started yet"));
+            labfit(0, tx, ry + 27, 15, w - 120, c_main_off, 2, 1, TR("Aún no ha empezado", "Not started yet"));
             snprintf(buf, sizeof(buf), hc == 3 ? TR("Busca %d dragones", "Find %d dragons")
                                      : hc == 2 ? TR("Busca %d torres Eiffel", "Find %d Eiffel Towers")
                                      : hc ? TR("Busca %d objetos", "Find %d items") : TR("Busca %d muñecas", "Find %d dolls"), goal);
-            labc(0, tx, ry + 39, 13, C_HUNT, 2, 1, buf);
+            labc(0, tx, ry + 39, 13, c_txt, 2, 1, buf);
         } else {
-            labfit(0, tx, ry + 27, 15, w - 120, C_WHITE, 2, 1, TR(prize[i][0], prize[i][1]));
+            labfit(0, tx, ry + 27, 15, w - 120, cur ? C_WHITE : c_main_off, 2, 1, TR(prize[i][0], prize[i][1]));
             snprintf(buf, sizeof(buf), "%d / %d", have, goal);
             float pw = labw(0, 14, buf);
-            labc(0, tx - 14, ry + 39, 14, cur ? C_WHITE : C_HUNT, 2, 1, buf);
+            labc(0, tx - 14, ry + 39, 14, cur ? c_prog_on : c_txt, 2, 1, buf);
             doll_icon(tx - 6, ry + 38, 14, C_WHITE);
             (void)pw;
         }
         /* a la derecha: el circulo con el estado */
         float cx = x + w - 38, cy = ry + rh * 0.5f;
-        spr_c("background_sticker_medium", cx, cy, 36, 36, cur ? 0xffe68cf8u : 0xfff0c8fau);
+        spr_c("background_sticker_medium", cx, cy, 36, 36, cur ? c_circ_on : c_circ_off);
         if (i < wk || (cur && done)) {
             if (done) spr_c("icon_tick", cx, cy, 24, 18, 0xff4acc8cu);
-            else labc(1, cx, cy, 24, C_HUNT, 1, 1, "X");
-        } else if (i > wk) labc(1, cx, cy, 22, C_HUNT, 1, 1, "?");
+            else labc(1, cx, cy, 24, c_txt, 1, 1, "X");
+        } else if (i > wk) labc(1, cx, cy, 22, c_txt, 1, 1, "?");
         else doll_icon(cx, cy, 26, C_WHITE);
     }
     labc(0, SCR_W * 0.5f, y + h - 8, 13, C_NAVY, 1, 1, TR("X / O: cerrar", "X / O: close"));
@@ -2154,6 +2165,9 @@ static void draw_hunt_box_bg(void)
     if (tb == -2) { tb = data_tex_find("ui_mbox_tokyo"); ts = data_tex_find("ui_stripe"); }
     static int tbm = -2;
     if (tbm == -2) tbm = data_tex_find("ui_mbox_miami");
+    /* 1.13: los premios pasan por CelebrationPopup, con el fondo de celebracion y sus rayas (su APK no trae un
+     * mysterybox_bg de Pekin, ni ya el de Miami). Antes caia en el rosa de Tokio */
+    if (game_hunt_box_city() == 4 && celeb_bg_mode(ginfo.time, SCR_W * 0.5f, -1, 0)) return;
     if (game_hunt_box_city() == 2 && tbm >= 0) {
         /* 1.11: las de la caza de Miami con su degradado (y las mismas rayas) */
         r_sprite(tbm, 0, 0, SCR_W, SCR_H, 0, 0, 1, 1, C_WHITE);
