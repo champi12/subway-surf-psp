@@ -1,6 +1,11 @@
 /* hud.h - interfaz con los atlas y fuentes NGUI del juego original */
 #ifndef HUD_H
 #define HUD_H
+/* botones de la PSP dentro de los textos: se dibujan con su forma y color (hud.c, pad_glyph) */
+#define B_CROSS "\xe2\x9c\x95"
+#define B_CIRCLE "\xe2\x97\x8b"
+#define B_SQUARE "\xe2\x96\xa1"
+#define B_TRIANGLE "\xe2\x96\xb3"
 
 int ui_load(const char *dir);
 int ui_font(const char *name);

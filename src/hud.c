@@ -165,11 +165,19 @@ static void resolve_font(int *fi, float *scale, int *snap)
 
 /* siguiente caracter: los textos estan en UTF-8 y las letras del espanol (a con tilde, ene, abrir interrogacion...)
  * son de Latin-1: dos bytes C2/C3 xx -> 0x80-0xFF, que es su indice en la fuente */
+/* botones de la PSP dentro del texto (como en Snake Puzzle): los simbolos UTF-8 de B_CROSS, B_CIRCLE, B_SQUARE y
+ * B_TRIANGLE (hud.h) se dibujan con sus colores de la PSP en lugar de una letra de la fuente */
+enum { PAD_CROSS = 0x100, PAD_CIRCLE, PAD_SQUARE, PAD_TRIANGLE };
 static unsigned next_char(const char **ps)
 {
     const unsigned char *p = (const unsigned char *)*ps;
     unsigned c = *p++;
     if ((c == 0xc2 || c == 0xc3) && (*p & 0xc0) == 0x80) c = ((c & 0x1f) << 6) | (*p++ & 0x3f);
+    else if ((c & 0xf0) == 0xe0 && (p[0] & 0xc0) == 0x80 && (p[1] & 0xc0) == 0x80) {
+        unsigned u = ((c & 0x0f) << 12) | ((p[0] & 0x3f) << 6) | (p[1] & 0x3f);
+        p += 2;
+        c = u == 0x2715 ? PAD_CROSS : u == 0x25cb ? PAD_CIRCLE : u == 0x25a1 ? PAD_SQUARE : u == 0x25b3 ? PAD_TRIANGLE : '?';
+    }
     *ps = (const char *)p;
     return c;
 }
@@ -177,10 +185,61 @@ static unsigned next_char(const char **ps)
 /* si un tamano no tiene la letra con tilde (los grandes no la llevan), la letra sin tilde */
 static UGlyph *glyph_of(UFont *t, unsigned c)
 {
+    if (c > 0xff) return NULL;
     UGlyph *g = t->map[c];
     if (g || c < 0xa1) return g;
     static const char fold[] = "!.......ca...r.o.........o....?AAAAAAACEEEEIIIIDNOOOOOxOUUUUYPsaaaaaaaceeeeiiiidnooooo/ouuuuypy";   /* 0xa1-0xff sin tilde */
     return t->map[(unsigned char)fold[c - 0xa1]];
+}
+
+/* simbolo de un boton: centrado en la altura de la X mayuscula de la fuente y algo mas alto que ella */
+static void pad_box(UFont *t, float scale, float *top, float *side)
+{
+    UGlyph *g = t->map['X'];
+    float h = g && g->h > 0 ? g->h : t->size * 0.7f, oy = g && g->h > 0 ? g->oy : t->size * 0.15f;
+    *side = h * 1.15f * scale;
+    *top = (oy + h * 0.5f) * scale - *side * 0.5f;
+}
+static float pad_adv(UFont *t, float scale)
+{
+    float top, side;
+    pad_box(t, scale, &top, &side);
+    return side + (t->spacing + 1) * scale;
+}
+/* linea de (x0, y0) a (x1, y1) de grosor lw */
+static void pad_line(float x0, float y0, float x1, float y1, float lw, unsigned col)
+{
+    float dx = x1 - x0, dy = y1 - y0;
+    r_sprite_rot(-1, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f, sqrtf(dx * dx + dy * dy) + lw * 0.5f, lw, atan2f(dy, dx), col);
+}
+/* los colores de los botones de la PSP (los mismos de Snake Puzzle), con una sombra oscura detras para que se lean
+ * sobre cualquier fondo. x, y: esquina; s: lado */
+static void pad_glyph(unsigned c, float x, float y, float s, unsigned col)
+{
+    static const unsigned rgb[4] = {0xff966e, 0x5a5aff, 0xdc78ff, 0xaae650};   /* azul, rojo, rosa, verde (BGR) */
+    unsigned a = col >> 24;
+    float r = s * 0.40f, lw = s >= 14 ? 2.5f : 2.0f;
+    for (int pass = 0; pass < 2; pass++) {
+        float cx = x + s * 0.5f + (pass ? 0 : 1), cy = y + s * 0.5f + (pass ? 0 : 1);
+        unsigned k = pass ? (a << 24) | rgb[c - PAD_CROSS] : ((a * 2 / 3) << 24) | 0x201010;
+        if (c == PAD_CROSS) {
+            float d = r * 0.85f;
+            pad_line(cx - d, cy - d, cx + d, cy + d, lw + 0.5f, k);
+            pad_line(cx - d, cy + d, cx + d, cy - d, lw + 0.5f, k);
+        } else if (c == PAD_CIRCLE) {
+            for (int i = 0; i < 16; i++) {
+                float a0 = i * 0.39269908f, a1 = a0 + 0.39269908f;
+                pad_line(cx + cosf(a0) * r, cy + sinf(a0) * r, cx + cosf(a1) * r, cy + sinf(a1) * r, lw, k);
+            }
+        } else if (c == PAD_SQUARE) {
+            float d = r * 0.85f;
+            r_rect(cx - d, cy - d, 2 * d, lw, k); r_rect(cx - d, cy + d - lw, 2 * d, lw, k);
+            r_rect(cx - d, cy - d, lw, 2 * d, k); r_rect(cx + d - lw, cy - d, lw, 2 * d, k);
+        } else {
+            float tx = cx, ty = cy - r, lx = cx - r * 0.95f, rx = cx + r * 0.95f, by = cy + r * 0.7f;
+            pad_line(tx, ty, rx, by, lw, k); pad_line(rx, by, lx, by, lw, k); pad_line(lx, by, tx, ty, lw, k);
+        }
+    }
 }
 
 static float text_width_raw(int fi, float scale, const char *s)
@@ -189,6 +248,7 @@ static float text_width_raw(int fi, float scale, const char *s)
     float w = 0;
     while (*s) {
         unsigned c = next_char(&s);
+        if (c >= PAD_CROSS) { w += pad_adv(t, scale); continue; }
         UGlyph *g = glyph_of(t, c);
         if (g) w += (g->adv + t->spacing) * scale;
         else if (c == ' ') w += t->size * 0.3f * scale;
@@ -221,6 +281,16 @@ float ui_text(int fi, float x, float y, float scale, unsigned int col, int align
     int nq = 0;
     while (*s) {
         unsigned c = next_char(&s);
+        if (c >= PAD_CROSS) {
+            /* boton de la PSP: las letras de antes se dibujan ya (el simbolo va sin textura) */
+            r_sprites(a->tex, q, nq, col);
+            nq = 0;
+            float top, side;
+            pad_box(t, scale, &top, &side);
+            pad_glyph(c, x + 0.5f * scale, y + top, side, col);
+            x += pad_adv(t, scale);
+            continue;
+        }
         UGlyph *g = glyph_of(t, c);
         if (!g) { if (c == ' ') x += t->size * 0.3f * scale; continue; }
         if (g->w > 0 && g->h > 0) {
@@ -577,15 +647,6 @@ static void foot_btn_me(float nx, const char *icon, float iw, float ih, const ch
             float gx = cx - U(26), gy = cy - U(22);
             spr_c("background_sticker_medium", gx, gy, U(30), U(30), C_ORANGE);
             labfit(0, gx, gy, 9, U(26), C_WHITE, 1, 1, TR("REGALO", "GIFT"));
-        }
-        if (key && !strcmp(key, "[]")) {
-            /* la tecla cuadrado: un cuadradito con borde en lugar de "[]" (la letra no tiene ese simbolo) */
-            float tw = labw(0, 14, title), x0 = cx - (tw + 14) * 0.5f, ty = cy + U(30);
-            lab(0, x0, ty, 14, C_WHITE, 0, 1, title);
-            float qx = x0 + tw + 5, qy = ty + 3, q = 8;
-            r_rect(qx, qy, q, 1.5f, C_WHITE); r_rect(qx, qy + q - 1.5f, q, 1.5f, C_WHITE);
-            r_rect(qx, qy, 1.5f, q, C_WHITE); r_rect(qx + q - 1.5f, qy, 1.5f, q, C_WHITE);
-            return;
         }
         char t[48];
         if (key) snprintf(t, sizeof(t), "%s (%s)", title, key); else snprintf(t, sizeof(t), "%s", title);
@@ -946,7 +1007,7 @@ static void draw_missions_popup(void)
         lab2(0, mx + 44, ry, 17, mw - 46, C_NAVY, buf);
     }
     lab2(0, mx, y + h - 36, 14, mw, C_NAVY, TR("Las misiones se pueden saltar en la tienda", "Missions can be Skipped in the Shop"));
-    labc(0, x + w - 14, y + h - 12, 13, 0xff8a8a8au, 2, 0, TR("O: cerrar", "O: close"));
+    labc(0, x + w - 14, y + h - 12, 13, 0xff8a8a8au, 2, 0, TR(B_CIRCLE " cerrar", B_CIRCLE " close"));
 }
 
 /* ------------------------------------------------------------ menu principal (FrontUI) */
@@ -999,9 +1060,9 @@ static void draw_menu(void)
     char buf[48];
     draw_menu_snow();
     /* arriba a la izquierda: Misiones (triangulo) y el reto diario (cuadrado) */
-    top_button(U(46), U(26), U(76), TR("Misiones", "Missions"), TR("triángulo", "triangle"));
+    top_button(U(46), U(26), U(76), TR("Misiones", "Missions"), B_TRIANGLE);
     /* FrontUI de la 1.5.2: junto a Misiones el boton "Daily Challenge" (la palabra va en su ventana, no en la portada) */
-    top_button(U(144), U(26), U(110), TR("Reto diario", "Daily Challenge"), TR("cuadrado", "square"));
+    top_button(U(144), U(26), U(110), TR("Reto diario", "Daily Challenge"), B_SQUARE);
     /* ajustes (SettingsPopup de la 1.5.2): START */
     top_button(SCR_W - U(150), U(26), U(76), TR("Ajustes", "Settings"), "START");
     draw_hunt_button();
@@ -1124,7 +1185,7 @@ static void draw_xmas_popup(void)
     float cx = SCR_W * 0.5f, cy = y + h - 30;
     ui_sliced(a_ui, "button_green_buy", cx - U(118), cy - U(21), U(236), U(42), UIS, C_WHITE);
     ui_sliced(a_ui, "button_generic_3_outline", cx - U(121), cy - U(23), U(246), U(52), UIS, C_WHITE);
-    labc(0, cx, cy, 20, C_WHITE, 1, 1, "OK (X)");
+    labc(0, cx, cy, 20, C_WHITE, 1, 1, "OK (" B_CROSS ")");
 }
 
 /* TutorialHoverboardPopup de la 1.5.2 / 1.6: "Out of Boards?" (o "Need Help?" si nunca se ha usado una tabla), con
@@ -1154,7 +1215,7 @@ static void draw_boards_popup(void)
     };
     if (never) {
         l[1][0] = "¿Cómo se ACTIVAN?"; l[1][1] = "How to ACTIVATE?";
-        l[1][2] = "Pulsa cuadrado o triángulo al correr"; l[1][3] = "Press square or triangle while running";
+        l[1][2] = "Pulsa " B_SQUARE " o " B_TRIANGLE " al correr"; l[1][3] = "Press " B_SQUARE " or " B_TRIANGLE " while running";
     }
     float lx = x + 178, ly = y + 22;
     for (int i = 0; i < 3; i++) {
@@ -1165,7 +1226,7 @@ static void draw_boards_popup(void)
     ui_sliced(a_ui, "button_green_buy", cx - U(118), cy - U(21), U(236), U(42), UIS, C_WHITE);
     ui_sliced(a_ui, "button_generic_3_outline", cx - U(121), cy - U(23), U(246), U(52), UIS, C_WHITE);
     ui_sprite_wh(a_ui, "icon_hoverboard", cx - U(108), cy - U(10), U(32), U(20), C_WHITE);
-    labc(0, cx + U(10), cy, 20, C_WHITE, 1, 1, TR("¡3 gratis! (X)", "Get 3 Free! (X)"));
+    labc(0, cx + U(10), cy, 20, C_WHITE, 1, 1, TR("¡3 gratis! (" B_CROSS ")", "Get 3 Free! (" B_CROSS ")"));
 }
 
 /* ChangelogPopup de la 1.6: "Welcome to NYC!" al empezar la temporada de Nueva York (Tony, 4 tablas nuevas). Misma
@@ -1194,7 +1255,7 @@ static void draw_ny_popup(void)
     float cx = SCR_W * 0.5f, cy = y + h - 30;
     ui_sliced(a_ui, "button_green_buy", cx - U(118), cy - U(21), U(236), U(42), UIS, C_WHITE);
     ui_sliced(a_ui, "button_generic_3_outline", cx - U(121), cy - U(23), U(246), U(52), UIS, C_WHITE);
-    labc(0, cx, cy, 20, C_WHITE, 1, 1, "OK (X)");
+    labc(0, cx, cy, 20, C_WHITE, 1, 1, "OK (" B_CROSS ")");
 }
 
 /* WelcomePopup de la 1.7: aviso de la temporada de Rio (Carmen, las tablas nuevas y el Score Booster). Misma
@@ -1223,7 +1284,7 @@ static void draw_rio_popup(void)
     float cx = SCR_W * 0.5f, cy = y + h - 30;
     ui_sliced(a_ui, "button_green_buy", cx - U(118), cy - U(21), U(236), U(42), UIS, C_WHITE);
     ui_sliced(a_ui, "button_generic_3_outline", cx - U(121), cy - U(23), U(246), U(52), UIS, C_WHITE);
-    labc(0, cx, cy, 20, C_WHITE, 1, 1, "OK (X)");
+    labc(0, cx, cy, 20, C_WHITE, 1, 1, "OK (" B_CROSS ")");
 }
 
 /* aviso de la temporada de Roma (1.8): Roberto, las tablas nuevas y la busqueda de huevos de Pascua con lo que se
@@ -1254,7 +1315,7 @@ static void draw_rome_popup(void)
     float cx = SCR_W * 0.5f, cy = y + h - 30;
     ui_sliced(a_ui, "button_green_buy", cx - U(118), cy - U(21), U(236), U(42), UIS, C_WHITE);
     ui_sliced(a_ui, "button_generic_3_outline", cx - U(121), cy - U(23), U(246), U(52), UIS, C_WHITE);
-    labc(0, cx, cy, 20, C_WHITE, 1, 1, "OK (X)");
+    labc(0, cx, cy, 20, C_WHITE, 1, 1, "OK (" B_CROSS ")");
 }
 
 /* aviso de la temporada de Sidney (1.9): Kim y las tablas nuevas. Misma disposicion, con el naranja de Sidney */
@@ -1282,7 +1343,7 @@ static void draw_sydney_popup(void)
     float cx = SCR_W * 0.5f, cy = y + h - 30;
     ui_sliced(a_ui, "button_green_buy", cx - U(118), cy - U(21), U(236), U(42), UIS, C_WHITE);
     ui_sliced(a_ui, "button_generic_3_outline", cx - U(121), cy - U(23), U(246), U(52), UIS, C_WHITE);
-    labc(0, cx, cy, 20, C_WHITE, 1, 1, "OK (X)");
+    labc(0, cx, cy, 20, C_WHITE, 1, 1, "OK (" B_CROSS ")");
 }
 
 /* aviso de la temporada de Tokio (1.10): Harumi, Kitty y la caza semanal con lo que se lleva esta semana
@@ -1318,7 +1379,7 @@ static void draw_tokyo_popup(void)
     float cx = SCR_W * 0.5f, cy = y + h - 30;
     ui_sliced(a_ui, "button_green_buy", cx - U(118), cy - U(21), U(236), U(42), UIS, C_WHITE);
     ui_sliced(a_ui, "button_generic_3_outline", cx - U(121), cy - U(23), U(246), U(52), UIS, C_WHITE);
-    labc(0, cx, cy, 20, C_WHITE, 1, 1, "OK (X)");
+    labc(0, cx, cy, 20, C_WHITE, 1, 1, "OK (" B_CROSS ")");
 }
 
 /* aviso de la temporada de Miami (1.11): Nick, las tablas nuevas y la caza semanal. Misma disposicion que los demas,
@@ -1352,7 +1413,7 @@ static void draw_miami_popup(void)
     float cx = SCR_W * 0.5f, cy = y + h - 30;
     ui_sliced(a_ui, "button_green_buy", cx - U(118), cy - U(21), U(236), U(42), UIS, C_WHITE);
     ui_sliced(a_ui, "button_generic_3_outline", cx - U(121), cy - U(23), U(246), U(52), UIS, C_WHITE);
-    labc(0, cx, cy, 20, C_WHITE, 1, 1, "OK (X)");
+    labc(0, cx, cy, 20, C_WHITE, 1, 1, "OK (" B_CROSS ")");
 }
 
 /* aviso de la temporada de Paris (1.12, POPUP_WELCOME: "The World Tour goes to Europe"): Coco, la caza de la torre
@@ -1386,7 +1447,7 @@ static void draw_paris_popup(void)
     float cx = SCR_W * 0.5f, cy = y + h - 30;
     ui_sliced(a_ui, "button_green_buy", cx - U(118), cy - U(21), U(236), U(42), UIS, C_WHITE);
     ui_sliced(a_ui, "button_generic_3_outline", cx - U(121), cy - U(23), U(246), U(52), UIS, C_WHITE);
-    labc(0, cx, cy, 20, C_WHITE, 1, 1, "OK (X)");
+    labc(0, cx, cy, 20, C_WHITE, 1, 1, "OK (" B_CROSS ")");
 }
 
 static void draw_beijing_popup(void)
@@ -1418,7 +1479,7 @@ static void draw_beijing_popup(void)
     float cx = SCR_W * 0.5f, cy = y + h - 30;
     ui_sliced(a_ui, "button_green_buy", cx - U(118), cy - U(21), U(236), U(42), UIS, C_WHITE);
     ui_sliced(a_ui, "button_generic_3_outline", cx - U(121), cy - U(23), U(246), U(52), UIS, C_WHITE);
-    labc(0, cx, cy, 20, C_WHITE, 1, 1, "OK (X)");
+    labc(0, cx, cy, 20, C_WHITE, 1, 1, "OK (" B_CROSS ")");
 }
 
 /* la muneca de la caza semanal (ui_doll, 25x35) centrada en (cx, cy) con alto h */
@@ -1497,7 +1558,7 @@ static void draw_egg_popup(void)
     labfit(0, tx, y + 100, 15, w - 140, 0xffba9e5cu, 0, 1, TR("Busca huevos de Pascua corriendo", "Find Easter eggs while running"));
     snprintf(buf, sizeof(buf), "%d / %d", have, goal);
     labc(1, tx, y + 130, 24, have >= goal ? 0xff4acc8cu : C_ROME, 0, 1, have >= goal ? TR("¡Completada!", "Complete!") : buf);
-    labc(0, SCR_W * 0.5f, y + h - 12, 13, C_NAVY, 1, 1, TR("X / O: cerrar", "X / O: close"));
+    labc(0, SCR_W * 0.5f, y + h - 12, 13, C_NAVY, 1, 1, TR(B_CROSS " / " B_CIRCLE " cerrar", B_CROSS " / " B_CIRCLE " close"));
 }
 
 static void draw_hunt_popup(void)
@@ -1562,7 +1623,7 @@ static void draw_hunt_popup(void)
         } else if (i > wk) labc(1, cx, cy, 22, c_txt, 1, 1, "?");
         else doll_icon(cx, cy, 26, C_WHITE);
     }
-    labc(0, SCR_W * 0.5f, y + h - 8, 13, C_NAVY, 1, 1, TR("X / O: cerrar", "X / O: close"));
+    labc(0, SCR_W * 0.5f, y + h - 8, 13, C_NAVY, 1, 1, TR(B_CROSS " / " B_CIRCLE " cerrar", B_CROSS " / " B_CIRCLE " close"));
 }
 
 /* icono de la llave (ui_key, de la hoja de la 1.9) */
@@ -1601,7 +1662,7 @@ static void draw_keys_popup(void)
     float cx = SCR_W * 0.5f, cy = y + h - 30;
     ui_sliced(a_ui, "button_green_buy", cx - U(118), cy - U(21), U(236), U(42), UIS, C_WHITE);
     ui_sliced(a_ui, "button_generic_3_outline", cx - U(121), cy - U(23), U(246), U(52), UIS, C_WHITE);
-    labc(0, cx, cy, 20, C_WHITE, 1, 1, "OK (X)");
+    labc(0, cx, cy, 20, C_WHITE, 1, 1, "OK (" B_CROSS ")");
 }
 
 /* SaveMePopup de la 1.9: al chocar, 3 s con el reloj vaciandose; el boton dice cuantas llaves cuesta y arriba las que
@@ -1622,7 +1683,7 @@ static void draw_saveme(void)
     r_rect(bx, by, bw * f, 10, f > 0.33f ? 0xff00cff5u : 0xff3030e0u);
     /* boton: X y el precio en llaves */
     ui_sliced(a_ui, "button_green_buy", cx - U(90), cy - 2, U(180), U(42), UIS, C_WHITE);
-    snprintf(buf, sizeof(buf), "X  %d", game_saveme_cost());
+    snprintf(buf, sizeof(buf), B_CROSS "  %d", game_saveme_cost());
     float tw = labw(1, 22, buf);
     labc(1, cx - 12, cy + 19, 22, C_WHITE, 1, 1, buf);
     key_icon(cx - 12 + tw * 0.5f + 16, cy + 19, 26);
@@ -1630,7 +1691,7 @@ static void draw_saveme(void)
     snprintf(buf, sizeof(buf), TR("Tienes %d", "You have %d"), game_keys());
     labc(0, cx - 10, cy + 56, 15, C_NAVY, 1, 1, buf);
     key_icon(cx + labw(0, 15, buf) * 0.5f, cy + 56, 18);
-    labc(0, cx, cy + 74, 13, C_NAVY, 1, 1, TR("O: terminar", "O: end run"));
+    labc(0, cx, cy + 74, 13, C_NAVY, 1, 1, TR(B_CIRCLE " terminar", B_CIRCLE " end run"));
 }
 
 /* HalloweenThemePopup: "Happy Halloween Everyone!" la primera vez de cada temporada */
@@ -1660,7 +1721,7 @@ static void draw_halloween_popup(void)
     float cx = SCR_W * 0.5f, cy = y + h - 30;
     ui_sliced(a_ui, "button_green_buy", cx - U(118), cy - U(21), U(236), U(42), UIS, C_WHITE);
     ui_sliced(a_ui, "button_generic_3_outline", cx - U(121), cy - U(23), U(246), U(52), UIS, C_WHITE);
-    labc(0, cx, cy, 20, C_WHITE, 1, 1, "OK (X)");
+    labc(0, cx, cy, 20, C_WHITE, 1, 1, "OK (" B_CROSS ")");
 }
 
 /* ------------------------------------------------------------ tienda (UpgradesUI_shop + UpgradeButton*) */
@@ -1713,7 +1774,7 @@ static void draw_shop(void)
 {
     bg_fallback();
     coin_box(SCR_W - 8, 15);
-    lab(0, SCR_W - 150, 34, 13, C_WHITE, 2, 1, TR("Cuadrado: premios", "Square: prizes"));   /* PrizeListPopup */
+    lab(0, SCR_W - 150, 34, 13, C_WHITE, 2, 1, TR(B_SQUARE " premios", B_SQUARE " prizes"));   /* PrizeListPopup */
     /* descripcion de la tarjeta marcada (Upgrades.cs) */
     char buf[64];
     if (shop_items[ginfo.shop_sel].kind == 3) {
@@ -1736,7 +1797,7 @@ static void draw_shop(void)
     if (top > 0) lab(0, SCR_W * 0.5f, 22, 14, C_WHITE, 1, 1, "...");
     if (top + 3 < rows) lab(0, SCR_W * 0.5f, 34 + 3 * 56 - 8, 14, C_WHITE, 1, 1, "...");
     /* pie: Menu, Mejoras (esta), Personajes */
-    foot_btn(-100, "button_fill_menuBack", "icon_back_menu", 31, 26, TR("Menú", "Menu"), "O");
+    foot_btn(-100, "button_fill_menuBack", "icon_back_menu", 31, 26, TR("Menú", "Menu"), B_CIRCLE);
     foot_btn(0, "button_fill_menuShop", "icon_upgrades", 29, 26, TR("Mejoras", "Boosts"), NULL);
     foot_btn_me(100, "icon_characters", 39, 28, TR("Personajes", "Characters"), "L/R");
     if (ginfo.reward[0] && ginfo.time - ginfo.reward_t < 2.5f) hud_slide_icon(TR("Has conseguido", "You got"), ginfo.reward, ginfo.reward_icon), ginfo.reward[0] = 0;
@@ -1820,9 +1881,9 @@ static void draw_boards(void)
     ui_sliced(a_ui, "background_character_buy", bx - U(77), by - U(26), U(154), U(52), UIS, C_WHITE);
     ui_sliced(a_ui, "button_generic_2_outline", bx - U(81), by - U(30), U(166), U(64), UIS, C_OUTLINE);
     if (board_is_owned(i)) {
-        labc(0, bx, by, 20, C_WHITE, 1, 1, board_is_selected(i) ? TR("ELEGIDA", "SELECTED") : TR("ELEGIR (X)", "SELECT (X)"));
+        labc(0, bx, by, 20, C_WHITE, 1, 1, board_is_selected(i) ? TR("ELEGIDA", "SELECTED") : TR("ELEGIR (" B_CROSS ")", "SELECT (" B_CROSS ")"));
     } else if (board_is_gift(i)) {
-        labc(0, bx, by, 20, C_WHITE, 1, 1, TR("GRATIS (X)", "FREE (X)"));
+        labc(0, bx, by, 20, C_WHITE, 1, 1, TR("GRATIS (" B_CROSS ")", "FREE (" B_CROSS ")"));
     } else if (board_is_season(i) == 7 || board_is_season(i) == 11) {
         /* Cherry (1.10) y Dragon (1.13): no se compran, se ganan con los objetos de la cuarta semana de su caza. El
          * icono es el de la caza de esa tabla, no el de la temporada de hoy (se mira fuera de fecha) */
@@ -1881,11 +1942,11 @@ static void draw_boards(void)
     spr_c("button_arrow_left", cx - 2.5f * step - 4, cy, 14, 20, C_WHITE);
     spr_c("button_arrow_right", cx + 2.5f * step + 4, cy, 14, 20, C_WHITE);
     /* pie de la seccion ME de la 1.5.2: Menu / Personajes / Tablas / Trofeos */
-    foot_btn(-150, "button_fill_menuBack", "icon_back_menu", 31, 26, TR("Menú", "Menu"), "O");
+    foot_btn(-150, "button_fill_menuBack", "icon_back_menu", 31, 26, TR("Menú", "Menu"), B_CIRCLE);
     foot_btn_me(-50, "icon_characters", 39, 28, TR("Personajes", "Characters"), "L");
     foot_btn_me(50, (a_nb >= 0 && find_sprite(a_nb, "icon_boards")) ? "icon_boards" : "icon_hoverboard", 33, 31,
                 TR("Tablas", "Boards"), NULL);
-    foot_btn_me(150, "icon_trophies", 29, 29, TR("Trofeos", "Trophies"), "[]");
+    foot_btn_me(150, "icon_trophies", 29, 29, TR("Trofeos", "Trophies"), B_SQUARE);
 }
 static void bthumbs_release(void)
 {
@@ -1939,7 +2000,7 @@ static void draw_chars(void)
     if (ho > 0 && !look_owned && game_theme_price(cid, ho - 1) == 0) {
         /* traje gratis sin reclamar: "FREE GIFT" (BOARD_SCREEN_FREE / GIFT) y X para reclamarlo */
         labc(0, bx, by - U(6), 20, C_WHITE, 1, 1, TR("¡REGALO!", "FREE GIFT"));
-        labc(0, bx, by + U(14), 13, C_WHITE, 1, 1, char_unlocked(i) ? TR("Reclamar (X)", "Claim (X)")
+        labc(0, bx, by + U(14), 13, C_WHITE, 1, 1, char_unlocked(i) ? TR("Reclamar (" B_CROSS ")", "Claim (" B_CROSS ")")
                                                                      : TR("Desbloquea al personaje", "Unlock character first"));
     } else if (ho > 0 && !look_owned) {
         int price = game_theme_price(cid, ho - 1);
@@ -1947,17 +2008,17 @@ static void draw_chars(void)
         float pw = labw(0, 20, buf), px = bx + U(10) - pw * 0.5f;
         key_icon(px - U(16), by - U(4), U(26));
         labc(0, px, by - U(4), 20, game_keys() >= price ? C_WHITE : 0xff8080ffu, 0, 1, buf);
-        labc(0, bx, by + U(14), 13, C_WHITE, 1, 1, char_unlocked(i) ? TR("Comprar (X)", "Buy (X)")
+        labc(0, bx, by + U(14), 13, C_WHITE, 1, 1, char_unlocked(i) ? TR("Comprar (" B_CROSS ")", "Buy (" B_CROSS ")")
                                                                      : TR("Desbloquea al personaje", "Unlock character first"));
     } else if (un && in_th) {
         /* dentro del selector: traje disponible (normal o comprado) */
-        labc(0, bx, by, 20, C_WHITE, 1, 1, look_active ? TR("ELEGIDO", "SELECTED") : TR("ELEGIR (X)", "SELECT (X)"));
+        labc(0, bx, by, 20, C_WHITE, 1, 1, look_active ? TR("ELEGIDO", "SELECTED") : TR("ELEGIR (" B_CROSS ")", "SELECT (" B_CROSS ")"));
     } else if (un && has_th) {
         /* en el carrusel, personaje suyo con trajes: X entra al selector de trajes */
         labc(0, bx, by - U(6), 20, C_WHITE, 1, 1, char_is_selected(i) ? TR("ELEGIDO", "SELECTED") : TR("ELEGIR", "SELECT"));
-        labc(0, bx, by + U(14), 13, C_WHITE, 1, 1, TR("X: trajes", "X: outfits"));
+        labc(0, bx, by + U(14), 13, C_WHITE, 1, 1, TR(B_CROSS " trajes", B_CROSS " outfits"));
     } else if (un) {
-        labc(0, bx, by, 20, C_WHITE, 1, 1, char_is_selected(i) ? TR("ELEGIDO", "SELECTED") : TR("ELEGIR (X)", "SELECT (X)"));
+        labc(0, bx, by, 20, C_WHITE, 1, 1, char_is_selected(i) ? TR("ELEGIDO", "SELECTED") : TR("ELEGIR (" B_CROSS ")", "SELECT (" B_CROSS ")"));
     } else if (char_unlock_type(i) == UL_COINS) {
         snprintf(buf, sizeof(buf), "%d", char_price(i));
         float pw = labw(0, 20, buf), px = bx + U(12) - pw * 0.5f;
@@ -2005,7 +2066,7 @@ static void draw_chars(void)
         int nth = char_theme_count(cid), hi = game_theme_hi();
         if (!un && !in_th) {
             /* personaje sin comprar: triangulo para mirar sus trajes (X es comprar el personaje) */
-            lab(0, bx + U(2) + nth * U(20) + U(26), U(66), 12, C_WHITE, 0, 1, TR("Triángulo: trajes", "Triangle: outfits"));
+            lab(0, bx + U(2) + nth * U(20) + U(26), U(66), 12, C_WHITE, 0, 1, TR(B_TRIANGLE " trajes", B_TRIANGLE " outfits"));
         }
         static int tf = -2, tc, tk;
         if (tf == -2) { tf = data_tex_find("ui_sel_fill"); tc = data_tex_find("ui_sel_char"); tk = data_tex_find("ui_sel_skin"); }
@@ -2040,12 +2101,12 @@ static void draw_chars(void)
         }
     }
     /* pie de la seccion ME de la 1.5.2: Menu / Personajes / Tablas / Trofeos (los trofeos van aqui, no en la portada) */
-    foot_btn(-150, "button_fill_menuBack", "icon_back_menu", 31, 26, TR("Menú", "Menu"), "O");
+    foot_btn(-150, "button_fill_menuBack", "icon_back_menu", 31, 26, TR("Menú", "Menu"), B_CIRCLE);
     foot_btn_me(-50, "icon_characters", 39, 28, TR("Personajes", "Characters"), NULL);
     if (board_count() > 0)
         foot_btn_me(50, (a_nb >= 0 && find_sprite(a_nb, "icon_boards")) ? "icon_boards" : "icon_hoverboard", 33, 31,
                     TR("Tablas", "Boards"), "R");
-    foot_btn_me(150, "icon_trophies", 29, 29, TR("Trofeos", "Trophies"), "[]");
+    foot_btn_me(150, "icon_trophies", 29, 29, TR("Trofeos", "Trophies"), B_SQUARE);
 }
 
 /* las cajas y lo que sale de ellas: los modelos 3D de la 1.4 (MysteryBoxHandler) que el conversor dibuja una vez,
@@ -2219,7 +2280,7 @@ static void draw_box_popup(int sup)
         /* esperando: la caja flota arriba y abajo (BoxIdleAnimCoroutine) */
         if (!box_frame(sup, 0, bx, cy + sinf(ginfo.time * 2.0f) * 5.0f))
             reward_spr(box, old, bx, cy + sinf(ginfo.time * 2.0f) * 5.0f, 1, 1, C_WHITE);
-        labc(1, bx, 186, 30, C_WHITE, 1, 1, TR("abrir (X)", "open (X)"));
+        labc(1, bx, 186, 30, C_WHITE, 1, 1, TR("abrir (" B_CROSS ")", "open (" B_CROSS ")"));
         snprintf(buf, sizeof(buf), TR("Cajas: %d", "Boxes: %d"), ginfo.boxes_pending + ginfo.sboxes_pending);
         labc(0, bx, 216, 15, C_WHITE, 1, 1, buf);
         /* MysteryBoxPopup de la 1.5.2: "View Prizes" (boton naranja con la caja) arriba a la izquierda y el contador
@@ -2231,7 +2292,7 @@ static void draw_box_popup(int sup)
             if (a_st == -2) a_st = ui_atlas("Settings15");
             spr_fit(a_st, "icon_small_mysteryBox", px + 20, py + ph * 0.5f, 26, 24, C_WHITE);
             labfit(0, px + 38, py + ph * 0.5f - 6, 16, pw - 44, C_WHITE, 0, 1, TR("Ver premios", "View Prizes"));
-            labc(0, px + 38, py + ph * 0.5f + 10, 12, C_WHITE, 0, 1, TR("cuadrado", "square"));
+            labc(0, px + 38, py + ph * 0.5f + 10, 12, C_WHITE, 0, 1, B_SQUARE);
         }
         coin_box(SCR_W - 8, 15);
         return;
@@ -2268,7 +2329,7 @@ static void draw_box_popup(int sup)
         }
         if (ginfo.reward_trophy) labc(1, bx, 56, 26, (a << 24) | 0x00dbffu, 1, 1, TR("¡NUEVO TROFEO!", "NEW TROPHY!"));
         labfit(1, bx, 204, 30, SCR_W - 40, (a << 24) | 0x00dbffu, 1, 1, ginfo.reward);
-        if (t >= REWARD_REVEAL + 0.5f) labc(0, bx, 240, 15, C_WHITE, 1, 1, TR("X continuar", "X continue"));
+        if (t >= REWARD_REVEAL + 0.5f) labc(0, bx, 240, 15, C_WHITE, 1, 1, TR(B_CROSS " continuar", B_CROSS " continue"));
     }
 }
 static void rewards_release(void)
@@ -2291,7 +2352,7 @@ static void draw_gameover(void)
         labc(1, SCR_W * 0.5f, 24, 28, al | 0x00ffffffu, 1, 1, TR("¡Nuevo récord!", "New High Score!"));
         snprintf(buf, sizeof(buf), "%d", game_brag_score());
         labc(1, SCR_W * 0.5f, 54, 30, al | 0x003cd2ffu, 1, 1, buf);
-        if (e > 0.5f) labc(0, SCR_W * 0.5f, SCR_H - 16, 15, C_WHITE, 1, 1, TR("X: continuar", "X: continue"));
+        if (e > 0.5f) labc(0, SCR_W * 0.5f, SCR_H - 16, 15, C_WHITE, 1, 1, TR(B_CROSS " continuar", B_CROSS " continue"));
         return;
     }
     /* CountUpCoins: puntos, monedas de la carrera y hucha pasan de "antes" a "despues" */
@@ -2303,7 +2364,7 @@ static void draw_gameover(void)
     /* GameOverScreen de la 1.9: con Save Me, las llaves van junto a las monedas (en coin_box) */
     /* PrizeListPopup: debajo del marcador (arriba tapaba el titulo "Puntos") */
     if (!ginfo.boxes_pending && !ginfo.sboxes_pending && !ginfo.reward[0])
-        labc(0, 350, 172, 13, C_NAVY, 1, 1, TR("Cuadrado: premios", "Square: prizes"));
+        labc(0, 350, 172, 13, C_NAVY, 1, 1, TR(B_SQUARE " premios", B_SQUARE " prizes"));
     /* GameoverUI de la 1.5.2: el personaje de pie a la izquierda (lo dibuja el 3D) y a la derecha el marcador:
      * "* Score *", la pizarra con los puntos y las monedas, y el record */
     float cx = 350, cy = 104;
@@ -2322,9 +2383,9 @@ static void draw_gameover(void)
     labc(0, cx + U(6), cy + U(4), 20, C_WHITE, 1, 1, buf);
     snprintf(buf, sizeof(buf), TR("Récord: %d", "Best: %d"), ginfo.highscore);
     labfit(0, cx, cy + U(40), 15, U(150), C_WHITE, 1, 1, buf);
-    foot_btn(-132, "button_fill_menuBack", "icon_house_menu", 32, 32, TR("Inicio", "Home"), "O");
+    foot_btn(-132, "button_fill_menuBack", "icon_house_menu", 32, 32, TR("Inicio", "Home"), B_CIRCLE);
     foot_btn(-46, "button_fill_menuShop", "icon_upgrades", 29, 26, TR("Mejoras", "Boosts"), "R");
-    foot_play(74, TR("JUGAR", "PLAY"), 28, "X");
+    foot_play(74, TR("JUGAR", "PLAY"), 28, B_CROSS);
     /* cajas misteriosas de la carrera (MysteryBoxPopup): se abren una a una con X */
     if (ginfo.boxes_pending > 0 || ginfo.sboxes_pending > 0 || ginfo.reward[0]) {
         if (mbox_bg == -2) mbox_bg = data_tex_find("ui_mbox_bg");
@@ -2393,9 +2454,9 @@ static void challenges_page(int pause)
     else panel(px, py, 222, 160);
     draw_missions_panel(px + 6, py + 4, 210);
     if (pause) {
-        foot_btn(-60, "button_fill_menuBack", "icon_house_menu", 32, 32, TR("Inicio", "Home"), "O");
-        foot_play(50, TR("SEGUIR", "RESUME"), 22, "X / START");
-    } else foot_btn(0, "button_fill_menuBack", "icon_back_menu", 31, 26, TR("Menú", "Menu"), "O");
+        foot_btn(-60, "button_fill_menuBack", "icon_house_menu", 32, 32, TR("Inicio", "Home"), B_CIRCLE);
+        foot_play(50, TR("SEGUIR", "RESUME"), 22, B_CROSS " / START");
+    } else foot_btn(0, "button_fill_menuBack", "icon_back_menu", 31, 26, TR("Menú", "Menu"), B_CIRCLE);
 }
 static void draw_pause(void) { challenges_page(1); }
 
@@ -2427,7 +2488,7 @@ static void draw_trophies(void)
         labc(0, SCR_W * 0.5f, ty + 12, 18, C_NAVY, 1, 0, "???");
         labc(0, SCR_W * 0.5f, ty + 32, 15, C_LIMITED, 1, 0, TR("Sale en las cajas misteriosas", "Find it in Mystery Boxes"));
     }
-    foot_btn(0, "button_fill_menuBack", "icon_back_menu", 31, 26, TR("Menú", "Menu"), "O");
+    foot_btn(0, "button_fill_menuBack", "icon_back_menu", 31, 26, TR("Menú", "Menu"), B_CIRCLE);
 }
 
 /* pantalla de carga: al arrancar y si cambia el tema (Halloween) con el juego abierto. Es un fotograma entero */
@@ -2575,8 +2636,8 @@ static void draw_settings_popup(void)
         labfit(0, bx + 56, ry + 12, 19, w - 100, C_NAVY, 0, 0, t);
         labfit(0, bx + 56, ry + 31, 14, w - 100, 0xff8a8a8au, 0, 0, d);
     }
-    labc(0, x + 16, y + h - 16, 14, 0xff8a8a8au, 0, 0, TR("X: cambiar", "X: change"));
-    labc(0, x + w * 0.5f + 10, y + h - 16, 14, 0xff8a8a8au, 0, 0, TR("O: cerrar", "O: close"));
+    labc(0, x + 16, y + h - 16, 14, 0xff8a8a8au, 0, 0, TR(B_CROSS " cambiar", B_CROSS " change"));
+    labc(0, x + w * 0.5f + 10, y + h - 16, 14, 0xff8a8a8au, 0, 0, TR(B_CIRCLE " cerrar", B_CIRCLE " close"));
 }
 
 /* selector de mapas: carrusel como el de personajes. El marcado en el centro en grande con su nombre y su version; dos
@@ -2621,8 +2682,8 @@ static void draw_maps_popup(void)
     float fy = y + h - 15;
     ui_sliced(a_ui, "whitebox", x + 10, fy - 11, w - 20, 22, UIS, 0xffe2e2e2u);
     labc(0, x + 24, fy, 14, C_NAVY, 0, 0, TR("Izquierda/Derecha: elegir mapa", "Left/Right: choose map"));
-    labc(0, x + w * 0.60f, fy, 14, C_NAVY, 0, 0, TR("X: jugar", "X: play"));
-    labc(0, x + w - 24, fy, 14, C_NAVY, 2, 0, TR("O: cancelar", "O: cancel"));
+    labc(0, x + w * 0.60f, fy, 14, C_NAVY, 0, 0, TR(B_CROSS " jugar", B_CROSS " play"));
+    labc(0, x + w - 24, fy, 14, C_NAVY, 2, 0, TR(B_CIRCLE " cancelar", B_CIRCLE " cancel"));
 }
 
 /* el juego no se pudo reiniciar al cambiar de mapa (la consola no lo deja): aviso unos segundos antes de salir */
@@ -2695,7 +2756,7 @@ static void draw_prizes_popup(void)
         }
         ry += hh + 4;
     }
-    labc(0, x + w - 14, y + h - 12, 13, 0xff8a8a8au, 2, 0, TR("O: cerrar", "O: close"));
+    labc(0, x + w - 14, y + h - 12, 13, 0xff8a8a8au, 2, 0, TR(B_CIRCLE " cerrar", B_CIRCLE " close"));
 }
 
 /* sprite de la hoja de la interfaz o, si no esta, de la de ajustes y premios */
@@ -2780,7 +2841,7 @@ static void draw_daily_popup(void)
         } else spr_any("icon_bigSuperMysteryBox", cx, by + 48, 56, 52, C_WHITE);
         if (past || (act && done)) spr_any("checkbox_checked_mission", bx + bw - 16, by + 12, 26, 22, C_WHITE);
     }
-    labc(0, x + w - 14, y + h - 12, 13, 0xff8a8a8au, 2, 0, TR("O: cerrar", "O: close"));
+    labc(0, x + w - 14, y + h - 12, 13, 0xff8a8a8au, 2, 0, TR(B_CIRCLE " cerrar", B_CIRCLE " close"));
 }
 
 /* Pagina de celebracion de la 1.11 (UIModelController + CelebrationBackgroundHelper): al conseguir un personaje o un
@@ -2801,7 +2862,7 @@ static void draw_unlock_page(void)
         float pul = 1.0f + 0.05f * sinf(ginfo.time * 6.0f);
         labfit(1, SCR_W * 0.5f, SCR_H - 54, 30 * pul, SCR_W - 40, (a << 24) | 0x00dbffu, 1, 1, game_unlock_name());
     }
-    if (e >= 0.9f) labc(0, SCR_W * 0.5f, SCR_H - 18, 15, C_WHITE, 1, 1, TR("X continuar", "X continue"));
+    if (e >= 0.9f) labc(0, SCR_W * 0.5f, SCR_H - 18, 15, C_WHITE, 1, 1, TR(B_CROSS " continuar", B_CROSS " continue"));
 }
 
 void hud_draw(void)

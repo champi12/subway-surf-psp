@@ -3409,6 +3409,9 @@ static void start_pogo(void)
     cc.detect = 0;
     nrt[n_colChar].active = 0;            /* detectCollisions = false */
     set_node_active(n_meshPogo, 1);
+    /* CharacterRendering.PogostickOnStart: meshPogostick.enabled = true. En la escena su MeshRenderer viene apagado,
+     * asi que sin esto el nodo estaba activo pero no se dibujaba (el pogo invisible) */
+    if (n_meshPogo >= 0) nrt[n_meshPogo].rend = 1;
     pg.cam_off0 = v3sub(cam_pos, cc.pos);         /* startCameraOffset */
     pg.cam_pos0 = cam_pos;                        /* cameraPositionStart */
     pg.tgt_off0 = v3sub(cam_pos, cam_target);     /* CameraTargetStartOffset */
@@ -3474,6 +3477,7 @@ static void pogo_tick(float dt)
     /* las monedas altas que ha ensenado se quedan (el original no llama nunca a ToggleLines(false)): se puede caer en el
      * techo de un tunel y cogerlas. Las lineas que se coloquen despues ya salen escondidas */
     set_node_active(n_meshPogo, 0);
+    if (n_meshPogo >= 0) nrt[n_meshPogo].rend = 0;   /* PogostickOnStop: meshPogostick.enabled = false */
     coins_release_inair();
     mods_resume();
     running_begin();
@@ -3750,7 +3754,7 @@ static void tutorial_event(const uint32_t *t)
     if (t[0]) {
         const char *txt = (int)t[1] >= 0 ? gd.strings[t[1]] : "";
         if (strstr(txt, "GO")) tut_message(TR("¡Genial! ¡Ahora a correr!", "You rock! Now GO!"));
-        else if (strstr(txt, "Hoverboard")) tut_message(TR("Cuadrado o triángulo: tabla", "Square or triangle: Hoverboard"));
+        else if (strstr(txt, "Hoverboard")) tut_message(TR(B_SQUARE " o " B_TRIANGLE " tabla", B_SQUARE " or " B_TRIANGLE " Hoverboard"));
         else if (strstr(txt, "Fresh")) tut_message(TR("¡Buenos movimientos!", "Fresh Moves!"));
         else tut_message(txt);
     }
@@ -3763,10 +3767,10 @@ static void tutorial_event(const uint32_t *t)
         tut_arrow_t0 = game_time;
         tut_arrow_on = 1;
         /* direccion de la flecha: 0 arriba, 180 abajo, 90 izquierda, -90 derecha */
-        if (fabsf(tut_arrow_dir) > 135.0f) tut_message(TR("ABAJO o O: rodar", "DOWN or O: roll"));
+        if (fabsf(tut_arrow_dir) > 135.0f) tut_message(TR("ABAJO o " B_CIRCLE " rodar", "DOWN or " B_CIRCLE " roll"));
         else if (tut_arrow_dir > 45.0f) tut_message(TR("IZQUIERDA: cambiar de vía", "LEFT: change lane"));
         else if (tut_arrow_dir < -45.0f) tut_message(TR("DERECHA: cambiar de vía", "RIGHT: change lane"));
-        else tut_message(TR("ARRIBA o X: saltar", "UP or X: jump"));
+        else tut_message(TR("ARRIBA o " B_CROSS " saltar", "UP or " B_CROSS " jump"));
     }
     if (t[7]) tut_board_ok = 1;
     if (t[6]) {
@@ -5213,7 +5217,7 @@ ShopItem shop_items[] = {
 };
 const int shop_count = sizeof(shop_items) / sizeof(shop_items[0]);
 static const char *shop_descs[][2] = {
-    {"Te protege de un choque durante 30 s (cuadrado).", "Protect yourself from crashing for 30 seconds (Square)."},
+    {"Te protege de un choque durante 30 s (" B_SQUARE ").", "Protect yourself from crashing for 30 seconds (" B_SQUARE ")."},
     {"+5 al multiplicador en una carrera (L al empezar).", "+5 to your multiplier for one run (L at start)."},
     {"Avanza 1000 metros al empezar.", "Skip ahead 1000 meters in a run."},
     {"Monedas, hoverboards, fichas y trofeos.", "Coins, hoverboards, tokens and trophies."},
