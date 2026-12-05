@@ -3231,6 +3231,47 @@ def add_jetpack_clips(ex, scx):
     print('  animaciones del jetpack de la 1.8: %s' % (', '.join(n for n in want if n in found) or 'no encontradas'))
 
 
+def _child(go, name):
+    return next((c for c in go['children'] if c['name'] == name), None)
+
+
+def graft_pogo_mesh(trees, sc113):
+    """El personaje de los mapas sale de la escena base (la 1.0), que no trae la malla del pogo: sin ella el juego no
+    encontraba Character/Character Model/avatar_prefab/powerups/pogostick y el personaje botaba agarrado a nada. Se
+    copia ese nodo de la 1.13 (MeshFilter rocketPogo, su MeshRenderer apagado y CopyTransform) dentro de powerups."""
+    path = ['Character Model', 'avatar_prefab', 'powerups']
+    dst = next((t for t in trees if t['name'] == 'Character'), None)
+    for nm in path:
+        dst = _child(dst, nm) if dst is not None else None
+    if dst is None:
+        print('  AVISO: el personaje no tiene powerups: el pogo no se vera')
+        return
+    if _child(dst, 'pogostick') is not None:
+        return
+    # en la 1.13 el modelo del personaje es un prefab aparte (sharedassets): su GameObject powerups con el pogostick
+    src = None
+    for f in sc113.files.values():
+        for o in f.objects.values():
+            if o.type.name != 'GameObject':
+                continue
+            try:
+                if o.read_typetree()['m_Name'] != 'powerups':
+                    continue
+            except Exception:
+                continue
+            g = _child(sc113.go_tree(o), 'pogostick')
+            if g is not None and any(c['type'] == 'MeshFilter' for c in g['comps']):
+                src = g
+                break
+        if src is not None:
+            break
+    if src is None:
+        print('  AVISO: la 1.13 no trae powerups/pogostick: el pogo no se vera')
+        return
+    dst['children'].append(src)
+    print('  malla del pogo (powerups/pogostick de la 1.13) en el personaje')
+
+
 def add_pogo_clips(ex, scx):
     """CharacterRendering.pogostickClips de la 1.13: con el pogo el personaje bota (pogostick_SpinMove), en lo alto del
     salto hace la del aire (pogostick_Hangtime_flying) y al cambiar de carril se inclina (pogostick_changeLane_*).
@@ -3366,6 +3407,7 @@ def export_set(sc, level_sc, sc14, outdir, classic=True, sc15=None, boards_ui=No
     # animaciones no ocupan sitio en los demas
     if sc113 is not None and level_sc is sc113:
         add_pogo_clips(ex, sc113)
+        graft_pogo_mesh(trees, sc113)
     # busqueda de huevos de la 1.8 (por fecha, en todos los mapas): el de Roma ya trae sus SpawnPointEgg
     # (la 1.8, la 1.9 y la 1.10 traen sus propios puntos; a los demas mapas se les anaden en los de power-ups)
     # (no en el clasico de la 1.0: sin eventos, como al principio del port; Halloween y los demas mapas si)

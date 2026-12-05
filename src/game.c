@@ -6088,8 +6088,12 @@ void game_draw(void)
                 m34_mul(&ui, &anc, &mdl);
                 m34_inverse(&inv, &ui);                       /* la camara en el espacio del modelo */
                 m34_mul(&cam, &nrt[n_avatar].world, &inv);    /* ...y en el mundo */
-                for (int c = 0; c < 3; c++) {                 /* sin la escala: solo los ejes */
-                    V3 ax = v3norm(m34_col(&cam, c));
+                /* la camara 3D de la UI abre 60 grados y el port dibuja con r_fov (50): ejes x e y mas largos en esa
+                 * proporcion para ver lo mismo que el original (si no, el personaje salia mas grande y muy abajo) */
+                extern float r_fov;
+                float wide = tanf(30.0f * 0.017453293f) / tanf(r_fov * 0.5f * 0.017453293f);
+                for (int c = 0; c < 3; c++) {                 /* sin la escala del modelo: solo los ejes */
+                    V3 ax = v3scale(v3norm(m34_col(&cam, c)), c < 2 ? wide : 1.0f);
                     cam.m[c * 3] = ax.x; cam.m[c * 3 + 1] = ax.y; cam.m[c * 3 + 2] = ax.z;
                 }
                 r_set_camera_matrix(&cam, 60.0f);
